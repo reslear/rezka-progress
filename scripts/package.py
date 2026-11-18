@@ -14,7 +14,7 @@ if tag != "v" + version:
     raise SystemExit(f"Tag {tag} does not match manifest version {version}")
 files = [
     "manifest.json", "account.js", "background.js", "backup.mjs", "content.js",
-    "history.mjs", "parser.js", "popup.html", "popup.js", "theme.js",
+    "history.mjs", "homepage.js", "parser.js", "popup.html", "popup.js", "theme.js",
 ]
 out = root / "dist"
 out.mkdir(exist_ok=True)

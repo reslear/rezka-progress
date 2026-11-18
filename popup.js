@@ -14,6 +14,7 @@ const menuIcons = {
   save: 'M5 3h12l4 4v14H3V3Z M7 3v6h10V3 M7 21v-8h10v8',
   favorite: 'm12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z',
   archived: 'M4 7h16v14H4Z M3 3h18v4H3Z M9 11h6',
+  uninterested: 'M5 5l14 14 M19 5 5 19',
   hidden: 'm3 3 18 18 M10.6 10.6a2 2 0 0 0 2.8 2.8 M9 5.5A12 12 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3 3.5 M6 6.5A19 19 0 0 0 2 12s4 7 10 7c1.5 0 3-.4 4.3-1',
   active: 'M9 4 4 9l5 5 M4 9h10a6 6 0 0 1 0 12',
   trash: 'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7'
@@ -239,12 +240,14 @@ async function render() {
       await render();
     };
     libraryActions.append(favorite);
-    for (const [state, label] of entry.libraryState === 'active' ? [['archived', 'В архив'], ['hidden', 'Скрыть']] : [['active', 'Вернуть в список']]) {
+    const states = entry.libraryState === 'active' ? [['archived', 'В архив'], ['hidden', 'Скрыть']] : [['active', { uninterested: 'Убрать из «Неинтересно»', archived: 'Достать из архива', hidden: 'Показать снова' }[entry.libraryState] || 'Показывать в библиотеке']];
+    if (entry.libraryState !== 'uninterested') states.push(['uninterested', 'Неинтересно']);
+    for (const [state, label] of states) {
       const button = document.createElement('button');
       button.textContent = label;
       button.prepend(menuIcon(state));
       button.onclick = async () => {
-        await chrome.storage.local.set({ [`library:${entry.id}`]: { ...stored[`library:${entry.id}`], ...(entry.current && currentPage?.title ? { entry: currentPage } : {}), state } });
+        await chrome.storage.local.set({ [`library:${entry.id}`]: { ...stored[`library:${entry.id}`], entry: entry.current && currentPage?.title ? currentPage : entry, state } });
         await render();
       };
       libraryActions.append(button);

@@ -35,7 +35,7 @@
   main { max-height: 430px; overflow-y: auto; padding: 0 10px 10px; }
   .catalog-tools { display:flex; gap:8px; padding:0 20px 12px; }
   .catalog-tools input { flex:1; min-width:0; }
-  .catalog-tabs { display:flex; gap:6px; padding:14px 20px 8px; }
+  .catalog-tabs { display:flex; flex-wrap:wrap; gap:6px; padding:14px 20px 8px; }
   .catalog-tabs [aria-pressed="true"] { background:var(--hover); color:var(--text); border-color:var(--accent); }
   .progress-line { display:flex; align-items:center; gap:8px; margin-top:6px; }
   .progress-line progress { flex:1; min-width:24px; width:0; margin:0; }
@@ -141,6 +141,7 @@
 <button data-library-view="favorites" aria-pressed="false">Избранное</button>
 <button data-library-view="archived" aria-pressed="false">Архив</button>
 <button data-library-view="hidden" aria-pressed="false">Скрытые</button>
+<button data-library-view="uninterested" aria-pressed="false">Неинтересно</button>
 <button id="toggle-search" aria-label="Поиск" title="Поиск" aria-expanded="false" aria-controls="search-box">⌕</button>
 <button id="open-settings" aria-label="Настройки" title="Настройки">⚙</button>
 </nav>

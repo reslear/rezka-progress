@@ -1,5 +1,14 @@
 /* Shared by content scripts and the popup; never executes scripts from the site. */
 globalThis.RezkaParser = {
+  hasNewEpisode(stored, id, season, episode, voice) {
+    if (!season || !episode) return false;
+    const entries = [
+      ...(stored.accountHistory?.entries || []),
+      ...Object.entries(stored).filter(([key]) => key.startsWith('progress:')).map(([, entry]) => entry)
+    ].filter(entry => entry.id === id && entry.season && Number.isInteger(entry.episode)
+      && (!voice || entry.translatorName === voice));
+    return entries.length > 0 && entries.every(entry => season > entry.season || season === entry.season && episode > entry.episode);
+  },
   resolveContinueLink(page, entry) {
     const initial = Array.from(page.scripts).map(script => script.textContent.match(/initCDNSeriesEvents\(\s*(\d+)\s*,\s*(\d+)/)).find(Boolean);
     if (Number(initial?.[1]) !== entry.id) throw Error('Страница сериала недоступна');

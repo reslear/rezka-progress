@@ -164,8 +164,10 @@ export function catalogViewEntries(catalog, view, query = '') {
     }).filter(entry => entry.watchedAt > 0)
       .sort((a, b) => b.watchedAt - a.watchedAt).slice(0, 10);
   }
+  const current = catalog.find(entry => entry.current);
+  if (current && !entries.some(entry => entry.id === current.id)) entries.unshift(current);
   return entries.map(entry => ({ ...entry, searchScore: titleSearchScore(entry.title, query) }))
-    .filter(entry => Number.isFinite(entry.searchScore))
+    .filter(entry => entry.current || Number.isFinite(entry.searchScore))
     .sort((a, b) => Number(b.current) - Number(a.current) || a.searchScore - b.searchScore);
 }
 

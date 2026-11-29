@@ -1,5 +1,5 @@
 import { encodeBackup, decodeBackup } from './backup.mjs';
-import { latestTitles, viewDate, cleanTitle, catalogTitles, remainingLabel, catalogViewEntries, canSaveToAccount, providers, providerFor, titleUrl } from './history.mjs';
+import { latestTitles, viewDate, cleanTitle, catalogTitles, remainingLabel, catalogViewEntries, canSaveToAccount, providers, providerFor, titleUrl, playbackTarget, playbackClock } from './history.mjs';
 const message = document.querySelector('#message');
 new MutationObserver(() => { document.querySelector('#settings-message').textContent = message.textContent; }).observe(message, { childList: true, characterData: true, subtree: true });
 let activeTab;
@@ -77,7 +77,11 @@ async function render() {
     row.className = 'entry';
     const link = document.createElement('a');
     link.className = 'watch';
-    const watchUrl = titleUrl(entry.url, stored, activeTab?.url);
+    const target = playbackTarget(entry);
+    const address = new URL(titleUrl(entry.url, stored, activeTab?.url));
+    if (target?.time) address.searchParams.set('rezka_resume', `${entry.translator}:${entry.season}:${entry.episode}:${target.time}`);
+    if (target?.episode) address.hash = `t:${entry.translator}-s:${target.season}-e:${target.episode}`;
+    const watchUrl = address.href;
     link.href = watchUrl;
     if (entry.posterUrl) {
       const poster = document.createElement('img');
@@ -161,10 +165,11 @@ async function render() {
       progress.setAttribute('aria-label', 'Прогресс просмотра');
       const minutes = document.createElement('span');
       minutes.className = 'minutes';
-      minutes.textContent = `${Math.floor(entry.time / 60)} из ${Math.ceil(entry.duration / 60)} мин`;
+      minutes.textContent = `${playbackClock(entry.time)} из ${Math.ceil(entry.duration / 60)} мин`;
       progressLine.append(progress, minutes);
     }
-    const continuation = remainingLabel(entry) || entry.next;
+    const continuation = target?.episode ? `Смотреть дальше ${target.episode} серию${target.season !== entry.season ? ` · ${target.season} сезон` : ''}`
+      : target?.time ? `Продолжить с ${playbackClock(target.time)}` : remainingLabel(entry) || entry.next;
     if (continuation) {
       const hint = document.createElement('div');
       hint.className = 'continuation';

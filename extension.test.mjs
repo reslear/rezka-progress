@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { origins, latestTitles, pendingTitles, mergeBackup, viewDate, remainingLabel, canSaveToAccount, restoreAppBackup, titlePath, normalizeTitleUrls } from './history.mjs';
+import { origins, latestTitles, pendingTitles, mergeBackup, viewDate, remainingLabel, canSaveToAccount, restoreAppBackup, titlePath, normalizeTitleUrls, playbackTarget, playbackClock } from './history.mjs';
 
 const entry = (overrides = {}) => ({
   key: 'progress:14068:110:15:39', id: 14068, translator: 110, season: 15, episode: 39,
@@ -12,6 +12,17 @@ const entry = (overrides = {}) => ({
   source: 'guest', sync: { state: 'pending' }, remainingEpisodes: 44, ...overrides
 });
 const read = name => readFileSync(new URL(name, import.meta.url), 'utf8');
+
+test('playback target resumes precisely or advances to the next known episode', () => {
+  const episodes = ['16:1', '15:41', '15:40'];
+  assert.deepEqual(playbackTarget(entry({ time: 233, availableEpisodes: episodes })), { time: 233 });
+  assert.deepEqual(playbackTarget(entry({ time: 2736, duration: 2880, availableEpisodes: episodes })), { season: 15, episode: 40 });
+  assert.deepEqual(playbackTarget(entry({ completed: true, availableEpisodes: ['16:1'] })), { season: 16, episode: 1 });
+  assert.equal(playbackTarget(entry({ completed: true, availableEpisodes: [] })), null);
+  assert.equal(playbackTarget(entry({ accountOnly: true })), null);
+  assert.equal(playbackClock(233), '3:53');
+  assert.equal(playbackClock(3665), '1:01:05');
+});
 
 function app(origin = 'https://hdrezka-home.tv') {
   const local = {}, remote = {}, requests = [];
@@ -153,6 +164,38 @@ test('content ignores ads and tracks hash-switched active episode, date and epis
   video.handlers.playing(); video.handlers.timeupdate(); await new Promise(setImmediate);
   assert.equal(messages[1].entry.episode, 40);
   assert.equal(messages[1].entry.remainingEpisodes, 43);
+});
+
+test('content waits for the requested episode and seek before playing and saving progress', async () => {
+  const messages = [];
+  const active = { dataset: { season_id: '15', episode_id: '38' } };
+  const video = { currentTime: 0, duration: 2880, readyState: 1, paused: false, seeking: false, ended: false, handlers: {}, plays: 0,
+    async play() { this.plays++; },
+    addEventListener(name, fn) { (this.handlers[name] ||= []).push(fn); },
+    emit(name) { for (const fn of this.handlers[name] || []) fn(); } };
+  const location = new URL('https://hdrezka-home.tv/series/drama/14068-soldaty.html?rezka_resume=110%3A15%3A39%3A233#t:110-s:15-e:39');
+  const document = { body: {}, title: 'Солдаты', scripts: [{ textContent: 'initCDNSeriesEvents(14068, 110)' }],
+    createElement() { return { style: {}, append() {} }; }, addEventListener() {},
+    querySelector(selector) { if (selector.includes('simple-episodes-tabs')) return active; if (selector.includes('video')) return video; return null; },
+    querySelectorAll(selector) { return selector.includes('controlslist') ? [video] : []; } };
+  let cleaned;
+  runInNewContext(read('content.js'), { RezkaParser, document, location, URL, Date,
+    history: { replaceState(state, title, url) { cleaned = url.href; } },
+    MutationObserver: class { observe() {} }, window: { addEventListener() {} },
+    chrome: { runtime: { id: 'extension', onMessage: { addListener() {} }, async sendMessage(message) { messages.push(message); return { ok: true }; } },
+      storage: { local: { async get() { return {}; } }, onChanged: { addListener() {} } } } });
+  video.emit('playing'); video.emit('timeupdate');
+  assert.equal(video.currentTime, 0);
+  active.dataset.episode_id = '39';
+  video.emit('playing');
+  assert.equal(video.currentTime, 233);
+  video.emit('timeupdate');
+  assert.equal(messages.filter(message => message.type === 'rezka:save-progress').length, 0);
+  video.emit('seeked');
+  await new Promise(setImmediate);
+  assert.equal(video.plays, 1);
+  assert.equal(messages.find(message => message.type === 'rezka:save-progress').entry.time, 233);
+  assert.ok(!cleaned.includes('rezka_resume'));
 });
 
 

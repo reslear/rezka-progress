@@ -2,6 +2,7 @@
   const route = location.pathname.match(/^\/(series|films)\/[^/]+\/(\d+)-/);
   if (!route) return;
   const attached = new WeakSet();
+  const autoplayAttempted = new WeakSet();
   const episodeVideo = '#cdnplayer video[controlslist~="nodownload"]';
   const initial = Array.from(document.scripts)
     .map(script => script.textContent.match(/initCDN(?:Series|Movies)Events\(\s*(\d+)\s*,\s*(\d+)/))
@@ -10,6 +11,8 @@
   let savedPage = null;
   let lastWrite = 0;
   let revision = 0;
+  const resumeParam = new URL(location.href).searchParams.get('rezka_resume');
+  let pendingResume = resumeParam ? resumeParam.split(':').map(Number) : null;
   const panel = document.createElement('div');
   panel.style.cssText = 'padding:12px;color:#ddd;background:#242424;font:14px system-ui;display:flex;gap:12px;align-items:center;flex-wrap:wrap';
   const status = document.createElement('span');
@@ -29,6 +32,8 @@
 
   function pageMetadata() {
     const voice = document.querySelector('.b-translator__item.active');
+    const pageUrl = new URL(location.href);
+    pageUrl.searchParams.delete('rezka_resume');
     const info = Array.from(document.querySelectorAll('.b-post__info tr, .b-post__infotable tr'))
       .find(row => /Дата выхода|Год выхода/i.test(row.textContent))?.textContent || '';
     return {
@@ -41,7 +46,7 @@
       translators: Array.from(document.querySelectorAll('.b-translator__item'))
         .filter(item => item.dataset?.translator_id)
         .map(item => ({ id: Number(item.dataset.translator_id), name: item.textContent.trim() })),
-      url: location.pathname + location.search + location.hash
+      url: pageUrl.pathname + pageUrl.search + pageUrl.hash
     };
   }
 
@@ -93,7 +98,25 @@
   }
 
   function clock(seconds) {
-    return new Date(Math.floor(seconds) * 1000).toISOString().slice(11, 19);
+    const total = Math.floor(seconds);
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor(total / 60) % 60;
+    return `${hours ? `${hours}:` : ''}${hours ? String(minutes).padStart(2, '0') : minutes}:${String(total % 60).padStart(2, '0')}`;
+  }
+
+  function seekPending(video) {
+    if (!pendingResume) return;
+    const current = context();
+    const [translator, season, episode, time] = pendingResume;
+    if (!current || current.translator !== translator || current.season !== season || current.episode !== episode) return;
+    if (video.readyState < 1 || !Number.isFinite(video.duration) || video.duration <= 0) {
+      if (!autoplayAttempted.has(video)) {
+        autoplayAttempted.add(video);
+        void video.play().catch(() => { syncStatus.textContent = 'Нажми кнопку воспроизведения в плеере.'; });
+      }
+      return;
+    }
+    video.currentTime = Math.min(time, video.duration);
   }
 
   async function showSaved() {
@@ -115,11 +138,13 @@
     resume.onclick = () => {
       if (context()?.key !== current.key) return;
       video.currentTime = Math.min(saved.time, video.duration);
+      void video.play().catch(() => { syncStatus.textContent = 'Нажми кнопку воспроизведения в плеере.'; });
       resume.hidden = true;
     };
   }
 
   async function save(video, force = false) {
+    if (pendingResume) return;
     if (!playback || playback.video !== video || playback.key !== context()?.key) return;
     if (!Number.isFinite(video.duration) || video.duration <= 0 || video.seeking) return;
     if (!force && (video.paused || Date.now() - lastWrite < 5000)) return;
@@ -156,17 +181,31 @@
         if (!current) return;
         playback = { ...current, video };
         lastWrite = 0;
+        seekPending(video);
         void showSaved();
       });
       video.addEventListener('emptied', () => {
         if (playback?.video === video) playback = null;
         void showSaved();
       });
-      video.addEventListener('loadedmetadata', () => { void showSaved(); });
+      video.addEventListener('loadedmetadata', () => { seekPending(video); void showSaved(); });
+      video.addEventListener('seeked', () => {
+        if (pendingResume) {
+          const current = context();
+          const [translator, season, episode, time] = pendingResume;
+          if (current?.translator !== translator || current.season !== season || current.episode !== episode || Math.abs(video.currentTime - Math.min(time, video.duration)) > 1) return;
+          pendingResume = null;
+          const url = new URL(location.href);
+          url.searchParams.delete('rezka_resume');
+          history.replaceState(history.state, '', url);
+          void video.play().catch(() => { syncStatus.textContent = 'Нажми кнопку воспроизведения в плеере.'; });
+        }
+      });
       video.addEventListener('timeupdate', () => { void save(video); });
       for (const event of ['pause', 'seeked', 'ended']) {
         video.addEventListener(event, () => { void save(video, true); });
       }
+      seekPending(video);
       void showSaved();
     }
   }

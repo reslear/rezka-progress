@@ -73,6 +73,24 @@ export function remainingLabel(entry) {
   return `Смотреть ещё ${entry.remainingEpisodes} ${word} в ${entry.season} сезоне`;
 }
 
+export function playbackTarget(entry) {
+  if (entry.accountOnly || !Number.isFinite(entry.time) || !(entry.duration > 0)) return null;
+  const finished = entry.completed || entry.time >= entry.duration * 0.95;
+  const next = finished && entry.season && entry.availableEpisodes?.map(value => value.split(':').map(Number))
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+    .find(([season, episode]) => season > entry.season || season === entry.season && episode > entry.episode);
+  if (next) return { season: next[0], episode: next[1] };
+  if (!finished && entry.time > 0) return { time: entry.time };
+  return null;
+}
+
+export function playbackClock(seconds) {
+  const total = Math.floor(seconds);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total / 60) % 60;
+  return `${hours ? `${hours}:` : ''}${hours ? String(minutes).padStart(2, '0') : minutes}:${String(total % 60).padStart(2, '0')}`;
+}
+
 // Account metadata enriches a title; playback identity always comes from local progress.
 export function catalogTitles(stored, current = null) {
   const catalog = new Map((stored.accountHistory?.entries || []).map(entry => [entry.id, { ...entry, accountOnly: true, imported: true }]));

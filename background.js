@@ -60,8 +60,29 @@ async function handle(message, sender) {
       ...entry, url: titlePath(entry.url), posterUrl: poster, key, source: message.loggedIn ? 'local' : 'guest',
       sync: { state: message.loggedIn ? 'local' : 'pending', message: message.loggedIn ? 'Сохранено локально' : 'Сохранено локально. После входа можно отправить в аккаунт.' }
     };
-    await chrome.storage.local.set({ [key]: record, ...(poster ? { [posterKey]: poster } : {}) });
+    const updates = { [key]: record, ...(poster ? { [posterKey]: poster } : {}) };
+    if (message.viewing?.seconds >= 10) {
+      const historyKey = `watch-history:${entry.id}`;
+      const sessions = (await chrome.storage.local.get(historyKey))[historyKey] || [];
+      const session = { ...message.viewing, updatedAt: entry.updatedAt, translator: entry.translator, translatorName: entry.translatorName || null, season: entry.season, episode: entry.episode, time: entry.time, url: record.url };
+      const index = sessions.findIndex(item => item.id === session.id);
+      if (index < 0) sessions.push(session);
+      else if (!sessions[index].deleted) sessions[index] = session;
+      updates[historyKey] = sessions;
+    }
+    await chrome.storage.local.set(updates);
     return { ok: true, sync: record.sync };
+  }
+  if (message.type === 'rezka:delete-viewing') {
+    if (!popup) throw Error('История просмотра доступна в расширении.');
+    const key = `watch-history:${message.id}`;
+    const sessions = (await chrome.storage.local.get(key))[key] || [];
+    const index = sessions.findIndex(session => session.id === message.sessionId);
+    if (index >= 0) {
+      sessions[index] = { id: message.sessionId, deleted: true };
+      await chrome.storage.local.set({ [key]: sessions });
+    }
+    return { ok: true };
   }
   if (message.type === 'rezka:delete-account-history') {
     if (!popup) throw Error('Удаление импорта доступно в настройках расширения.');
@@ -91,7 +112,7 @@ async function handle(message, sender) {
   if (message.type === 'rezka:delete') {
     if (!popup) throw Error('Редактирование доступно в окне расширения.');
     const keys = Object.entries(stored).filter(([key, value]) =>
-      key.startsWith('progress:') && value.id === message.id || key.startsWith(`details:${message.id}:`) || key.startsWith(`releases:${message.id}:`) || key === `poster:${message.id}`
+      key.startsWith('progress:') && value.id === message.id || key.startsWith(`details:${message.id}:`) || key.startsWith(`releases:${message.id}:`) || key === `poster:${message.id}` || key === `watch-history:${message.id}`
     ).map(([key]) => key);
     await chrome.storage.local.remove(keys);
     return { ok: true };

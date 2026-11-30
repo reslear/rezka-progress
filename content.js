@@ -8,6 +8,7 @@
     .map(script => script.textContent.match(/initCDN(?:Series|Movies)Events\(\s*(\d+)\s*,\s*(\d+)/))
     .find(Boolean);
   let playback = null;
+  let viewing = null;
   let savedPage = null;
   let lastWrite = 0;
   let revision = 0;
@@ -147,12 +148,21 @@
     if (pendingResume) return;
     if (!playback || playback.video !== video || playback.key !== context()?.key) return;
     if (!Number.isFinite(video.duration) || video.duration <= 0 || video.seeking) return;
+    const now = Date.now();
+    if (viewing) {
+      const elapsed = (now - viewing.sampledAt) / 1000;
+      const advanced = video.currentTime - viewing.position;
+      if (advanced > 0 && advanced <= elapsed * (video.playbackRate || 1) + 1) viewing.seconds += elapsed;
+      viewing.sampledAt = now;
+      viewing.position = video.currentTime;
+    }
     if (!force && (video.paused || Date.now() - lastWrite < 5000)) return;
     lastWrite = Date.now();
     const { video: activeVideo, ...identity } = playback;
     try {
       const response = await chrome.runtime.sendMessage({
         type: 'rezka:save-progress', force, loggedIn: loggedIn(),
+        viewing: viewing && { id: viewing.id, startedAt: viewing.startedAt, startTime: viewing.startTime, seconds: viewing.seconds },
         entry: {
           ...identity, time: video.currentTime, duration: video.duration,
           completed: video.ended, updatedAt: Date.now()
@@ -180,6 +190,12 @@
         const current = context();
         if (!current) return;
         playback = { ...current, video };
+        const now = Date.now();
+        if (!viewing || viewing.key !== current.key || now - viewing.sampledAt > 30 * 60 * 1000) {
+          viewing = { id: `${now}-${Math.random().toString(36).slice(2)}`, key: current.key, startedAt: now, startTime: video.currentTime, seconds: 0 };
+        }
+        viewing.sampledAt = now;
+        viewing.position = video.currentTime;
         lastWrite = 0;
         seekPending(video);
         void showSaved();
@@ -190,6 +206,7 @@
       });
       video.addEventListener('loadedmetadata', () => { seekPending(video); void showSaved(); });
       video.addEventListener('seeked', () => {
+        if (viewing) { viewing.sampledAt = Date.now(); viewing.position = video.currentTime; if (!viewing.seconds) viewing.startTime = video.currentTime; }
         if (pendingResume) {
           const current = context();
           const [translator, season, episode, time] = pendingResume;
@@ -214,7 +231,7 @@
     childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'src', 'content']
   });
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
-    if (sender.id === chrome.runtime.id && message.type === 'rezka:page-context') respond(context() || pageMetadata());
+    if (sender.id === chrome.runtime.id && message.type === 'rezka:page-context') respond({ ...(context() || pageMetadata()), playing: !!playback && !playback.video.paused && !playback.video.ended });
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && playback) void save(playback.video, true);

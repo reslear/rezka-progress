@@ -68,6 +68,42 @@ test('guest viewing in an ordinary tab stores locally; login alone sends nothing
   assert.equal(state.cloudWrites(), 0);
 });
 
+test('viewing sessions update in place, remain distinct and survive a full backup', async () => {
+  const state = app();
+  const save = (viewing, time) => state.send({ type: 'rezka:save-progress', entry: entry({ time }), viewing }, state.page);
+  await save({ id: 'first', startedAt: 1000, seconds: 10 }, 130);
+  await save({ id: 'first', startedAt: 1000, seconds: 25 }, 145);
+  await save({ id: 'second', startedAt: 2000, seconds: 12 }, 150);
+  const sessions = state.local['watch-history:14068'];
+  assert.equal(sessions.length, 2);
+  assert.equal(sessions[0].seconds, 25);
+  assert.equal(sessions[0].time, 145);
+  const { encodeBackup, decodeBackup } = await import('./backup.mjs');
+  const backup = await decodeBackup(await encodeBackup({ ...state.local, theme: 'auto' }));
+  assert.deepEqual(restoreAppBackup(backup)['watch-history:14068'], sessions);
+});
+
+test('brief playback keeps progress without adding a history session', async () => {
+  const state = app();
+  await state.send({ type: 'rezka:save-progress', entry: entry(), viewing: { id: 'brief', startedAt: 1000, startTime: 115, seconds: 5 } }, state.page);
+  assert.equal(state.local[entry().key].time, 120);
+  assert.equal(state.local['watch-history:14068'], undefined);
+  await state.send({ type: 'rezka:save-progress', entry: entry({ time: 125 }), viewing: { id: 'brief', startedAt: 1000, startTime: 115, seconds: 10 } }, state.page);
+  assert.equal(state.local['watch-history:14068'][0].startTime, 115);
+});
+
+test('deleting one viewing session does not affect others or restore it on the next progress save', async () => {
+  const state = app();
+  const save = id => state.send({ type: 'rezka:save-progress', entry: entry(), viewing: { id, startedAt: 1000, seconds: 10 } }, state.page);
+  await save('first');
+  await save('second');
+  assert.equal((await state.send({ type: 'rezka:delete-viewing', id: 14068, sessionId: 'first' })).ok, true);
+  await save('first');
+  assert.deepEqual(state.local['watch-history:14068'][0], { id: 'first', deleted: true });
+  assert.equal(state.local['watch-history:14068'][1].id, 'second');
+  assert.equal(state.local[entry().key].time, 120);
+});
+
 test('explicit upload sends only the latest watched episode of each title', async () => {
   const state = app();
   await state.progress(entry({ updatedAt: 200, episode: 39 }));

@@ -10,6 +10,7 @@ const editor = document.querySelector('#editor');
 const form = document.querySelector('#edit-form');
 
 const menuIcons = {
+  history: 'M3 12a9 9 0 1 0 3-6.7 M3 4v6h6 M12 7v5l3 2',
   edit: 'm16 3 5 5-12 12-6 1 1-6Z M14 5l5 5',
   save: 'M5 3h12l4 4v14H3V3Z M7 3v6h10V3 M7 21v-8h10v8',
   favorite: 'm12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z',
@@ -101,11 +102,11 @@ async function render() {
     heading.className = 'heading';
     const title = document.createElement('strong');
     title.textContent = details?.title || cleanTitle(entry.title);
-    if (entry.current) {
+    if (entry.current && currentPage?.playing) {
       const current = document.createElement('span');
-      current.className = 'current-dot';
-      current.title = 'Текущая страница';
-      current.setAttribute('aria-label', 'Текущая страница');
+      current.className = 'current-play';
+      current.title = 'Сейчас воспроизводится';
+      current.setAttribute('aria-label', 'Сейчас воспроизводится');
       heading.append(current);
     }
     heading.append(title);
@@ -113,7 +114,6 @@ async function render() {
     source.className = 'entry-source';
     source.textContent = entry.imported ? entry.localPage ? 'Локально + импорт' : 'Импорт' : 'Локально';
     source.title = entry.imported ? `Данные из «Досмотреть»${entry.linkError ? '. Ссылка: ' + entry.linkError : ''}` : 'Сохранено расширением';
-    heading.append(source);
     const completed = details ? details.projectCompleted : entry.projectCompleted;
     if (entry.year) {
       const year = document.createElement('span');
@@ -227,6 +227,87 @@ async function render() {
     const libraryActions = document.createElement('div');
     libraryActions.className = 'menu-group';
     if (!entry.accountOnly) mainActions.append(edit);
+    const historyButton = document.createElement('button');
+    historyButton.textContent = 'История просмотра';
+    historyButton.prepend(menuIcon('history'));
+    historyButton.onclick = async () => {
+      const dialog = document.querySelector('#viewing-history');
+      document.querySelector('#viewing-title').textContent = title.textContent;
+      const historyKey = `watch-history:${entry.id}`;
+      const drawHistory = async () => {
+        const sessions = ((await chrome.storage.local.get(historyKey))[historyKey] || [])
+          .filter(session => !session.deleted).sort((a, b) => b.startedAt - a.startedAt);
+        const formatDuration = seconds => {
+          const total = Math.floor(seconds);
+          const hours = Math.floor(total / 3600);
+          const minutes = Math.floor(total % 3600 / 60);
+          return hours ? `${hours} ч ${minutes} мин` : minutes ? `${minutes} мин` : `${total} сек`;
+        };
+        const total = sessions.reduce((sum, session) => sum + session.seconds, 0);
+        document.querySelector('#viewing-summary').textContent = sessions.length ? `Всего просмотрено: ${formatDuration(total)}` : 'История просмотров пуста.';
+        const list = document.querySelector('#viewing-list');
+        list.replaceChildren();
+        const groups = new Map();
+        for (const session of sessions) {
+          const date = new Date(session.startedAt).toLocaleDateString('ru-RU', { dateStyle: 'long' });
+          const key = `${date}:${session.season}:${session.episode}`;
+          if (!groups.has(key)) groups.set(key, { date, season: session.season, episode: session.episode, sessions: [] });
+          groups.get(key).sessions.push(session);
+        }
+        for (const group of groups.values()) {
+          const section = document.createElement('section');
+          section.className = 'viewing-group';
+          const heading = document.createElement('div');
+          heading.className = 'viewing-group-title';
+          const label = document.createElement('strong');
+          label.textContent = group.season ? `${group.season} сезон · ${group.episode} серия` : 'Фильм';
+          const date = document.createElement('span');
+          date.textContent = group.date;
+          heading.append(label, date);
+          section.append(heading);
+          for (const session of group.sessions) {
+            const item = document.createElement('div');
+            item.className = 'viewing-item';
+            const link = document.createElement('a');
+            const address = new URL(titleUrl(session.url, stored, activeTab?.url));
+            address.searchParams.set('rezka_resume', `${session.translator}:${session.season}:${session.episode}:${Math.floor(session.time)}`);
+            link.href = address.href;
+            link.textContent = `${new Date(session.startedAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })} · ${session.startTime == null ? `позиция ${playbackClock(session.time)}` : `${playbackClock(session.startTime)} → ${playbackClock(session.time)}`}`;
+            if (session.translatorName) {
+              const detail = document.createElement('small');
+              detail.textContent = session.translatorName;
+              link.append(detail);
+            }
+            link.onclick = async event => {
+              if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              await chrome.tabs.update(activeTab.id, { url: address.href });
+              window.close();
+            };
+            const duration = document.createElement('span');
+            duration.className = 'viewing-time';
+            duration.textContent = formatDuration(session.seconds);
+            const remove = document.createElement('button');
+            remove.className = 'viewing-remove';
+            remove.title = 'Удалить запись';
+            remove.setAttribute('aria-label', `Удалить запись за ${date.textContent}, ${link.textContent}`);
+            remove.append(menuIcon('trash'));
+            remove.onclick = async () => {
+              remove.disabled = true;
+              const result = await chrome.runtime.sendMessage({ type: 'rezka:delete-viewing', id: entry.id, sessionId: session.id });
+              if (!result.ok) { message.textContent = result.error; remove.disabled = false; return; }
+              await drawHistory();
+            };
+            item.append(link, duration, remove);
+            section.append(item);
+          }
+          list.append(section);
+        }
+      };
+      await drawHistory();
+      dialog.showModal();
+    };
+    mainActions.append(historyButton);
     if (canSaveToAccount(entry)) {
       const save = document.createElement('button');
       save.textContent = 'Сохранить в аккаунт';
@@ -241,8 +322,16 @@ async function render() {
     favorite.setAttribute('aria-label', favorite.title);
     favorite.setAttribute('aria-pressed', String(entry.favorite));
     favorite.onclick = async () => {
-      await chrome.storage.local.set({ [`library:${entry.id}`]: { ...stored[`library:${entry.id}`], ...(entry.current && currentPage?.title ? { entry: currentPage } : {}), favorite: !entry.favorite } });
-      await render();
+      entry.favorite = !entry.favorite;
+      favorite.textContent = entry.favorite ? 'Убрать звезду' : 'В избранное';
+      favorite.prepend(menuIcon('favorite'));
+      favorite.title = favorite.textContent;
+      favorite.setAttribute('aria-label', favorite.title);
+      favorite.setAttribute('aria-pressed', String(entry.favorite));
+      updateFavoriteBadge();
+      try {
+        await chrome.storage.local.set({ [`library:${entry.id}`]: { ...stored[`library:${entry.id}`], ...(entry.current && currentPage?.title ? { entry: currentPage } : {}), favorite: entry.favorite } });
+      } finally { await render(); }
     };
     libraryActions.append(favorite);
     const states = entry.libraryState === 'active' ? [['archived', 'В архив'], ['hidden', 'Скрыть']] : [['active', { uninterested: 'Убрать из «Неинтересно»', archived: 'Достать из архива', hidden: 'Показать снова' }[entry.libraryState] || 'Показывать в библиотеке']];
@@ -263,8 +352,19 @@ async function render() {
     trash.className = 'menu-trash';
     trash.onclick = () => { void action({ type: 'rezka:trash', entry }); };
     if (mainActions.childElementCount) controls.append(mainActions);
-    controls.append(libraryActions, trash);
+    controls.append(libraryActions, trash, source);
     row.append(link, menu, controls);
+    function updateFavoriteBadge() {
+      row.querySelector('.favorite-badge')?.remove();
+      if (!entry.favorite) return;
+      const star = document.createElement('span');
+      star.className = entry.posterUrl ? 'favorite-badge on-poster' : 'favorite-badge';
+      star.textContent = '★';
+      star.title = 'В избранном';
+      star.setAttribute('aria-label', 'В избранном');
+      row.append(star);
+    }
+    updateFavoriteBadge();
     history.append(row);
   }
 }
@@ -290,6 +390,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 void chrome.runtime.sendMessage({ type: 'rezka:normalize-urls' }).then(() => render());
 
+document.querySelector('#close-viewing-history').onclick = () => document.querySelector('#viewing-history').close();
 document.querySelector('#cancel').onclick = () => editor.close();
 form.onsubmit = async event => {
   event.preventDefault();

@@ -65,7 +65,11 @@
   .voice, .new { padding: 2px 7px; border-radius: 5px; font-size: 10px; font-weight: 500; }
   .voice { color: var(--voice-text); background: var(--voice-bg); }
   .new { color: var(--new-text); background: var(--new-bg); }
-  .entry-source { color:var(--muted); font-size:9px; }
+  .entry-source { padding:7px 7px 3px; border-top:1px solid var(--border); color:var(--muted); font-size:10px; }
+  .favorite-badge { position:absolute; right:10px; bottom:3px; color:#e9b94e; font-size:16px; line-height:1; pointer-events:none; animation:star-appear .25s ease-out both; }
+  @keyframes star-appear { from { opacity:0; transform:scale(.7); } to { opacity:1; transform:scale(1); } }
+  @media (prefers-reduced-motion: reduce) { .favorite-badge { animation:none; } }
+  .favorite-badge.on-poster { left:34px; right:auto; top:8px; bottom:auto; text-shadow:0 1px 3px #000; }
   #trash-list input { width:auto; margin:0 8px 0 0; }
   #trash-list { max-height:300px; overflow-y:auto; }
   .settings-note, #providers p { color:var(--muted); font-size:11px; }
@@ -73,7 +77,7 @@
   dialog { max-height:90vh; overflow-y:auto; }
   .title-meta { color:var(--muted); font-size:11px; white-space:nowrap; }
   .episode { color: var(--detail); font-size: 12px; white-space: nowrap; }
-  .current-dot { width:6px; height:6px; border-radius:50%; background:var(--accent); flex-shrink:0; }
+  .current-play { width:0; height:0; border-top:5px solid transparent; border-bottom:5px solid transparent; border-left:8px solid var(--accent); flex-shrink:0; }
   .provider { flex-shrink:0; color:var(--muted); font-size:10px; }
   .title-line { margin-bottom:4px; padding-right:30px; }
   .title-line .heading { flex:1; min-width:0; flex-wrap:wrap; }
@@ -134,6 +138,19 @@
   .provider-mirrors { list-style:none; padding:0; margin:8px 0; display:grid; grid-template-columns:1fr 1fr; gap:4px 12px; color:var(--detail); font-size:11px; }
   #providers summary { color:var(--muted); font-size:11px; }
   #settings-message:empty { display:none; }
+  .viewing-summary { color:var(--muted); font-size:12px; }
+  .viewing-list { max-height:300px; overflow-y:auto; }
+  .viewing-group { padding:10px 0 4px; border-bottom:1px solid var(--border); }
+  .viewing-group-title { display:flex; justify-content:space-between; gap:10px; color:var(--muted); font-size:11px; }
+  .viewing-group-title strong { color:var(--text); font-size:12px; }
+  .viewing-item { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:6px 0 6px 10px; }
+  .viewing-item a { flex:1; min-width:0; color:var(--text); text-decoration:none; }
+  .viewing-item a:hover { color:var(--accent); }
+  .viewing-item small { display:block; color:var(--muted); margin-top:2px; }
+  .viewing-time { flex-shrink:0; color:var(--muted); font-size:11px; }
+  .viewing-remove { display:flex; padding:5px; border:0; color:var(--muted); }
+  .viewing-remove:hover { color:var(--danger); }
+  .viewing-remove svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
 </style>
 <nav class="catalog-tabs" aria-label="Разделы каталога">
 <button data-library-view="recent" aria-pressed="true">Продолжить</button>
@@ -189,6 +206,12 @@
 <h2 id="trash-title">Корзина</h2>
 <div id="trash-list"></div>
 <div class="dialog-actions"><button id="close-trash">Закрыть</button><button id="restore-trash">Восстановить выбранные</button></div>
+</dialog>
+<dialog id="viewing-history" aria-labelledby="viewing-title">
+<h2 id="viewing-title"></h2>
+<p class="viewing-summary" id="viewing-summary"></p>
+<div class="viewing-list" id="viewing-list"></div>
+<div class="dialog-actions"><button id="close-viewing-history">Закрыть</button></div>
 </dialog>
 <dialog id="editor">
   <form id="edit-form">

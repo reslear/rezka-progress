@@ -1,5 +1,5 @@
 import { encodeBackup, decodeBackup } from './backup.mjs';
-import { latestTitles, viewDate, cleanTitle, catalogTitles, remainingLabel, catalogViewEntries, canSaveToAccount, providers, providerFor, titleUrl, playbackTarget, playbackClock } from './history.mjs';
+import { latestTitles, viewDate, cleanTitle, catalogTitles, remainingLabel, nextAvailableSeason, catalogViewEntries, canSaveToAccount, providers, providerFor, titleUrl, playbackTarget, playbackClock, watchedAvailableEpisodes } from './history.mjs';
 const message = document.querySelector('#message');
 new MutationObserver(() => { document.querySelector('#settings-message').textContent = message.textContent; }).observe(message, { childList: true, characterData: true, subtree: true });
 let activeTab;
@@ -63,7 +63,7 @@ async function render() {
   const filter = libraryView;
   const query = document.querySelector('#search').value.trim().toLocaleLowerCase();
   const entries = catalogViewEntries(catalog, filter, query);
-  for (const tab of document.querySelectorAll('[data-library-view]')) tab.setAttribute('aria-pressed', String(tab.dataset.libraryView === filter));
+  for (const tab of document.querySelectorAll('[data-library-view]')) tab.setAttribute('aria-pressed', String(!query && tab.dataset.libraryView === filter));
   const history = document.querySelector('#history');
   history.replaceChildren();
   if (!entries.length) {
@@ -75,11 +75,13 @@ async function render() {
   for (const entry of entries) {
     const details = stored[`details:${entry.id}:${entry.translator}`];
     const row = document.createElement('article');
-    row.className = 'entry';
+    row.className = entry.current ? 'entry current-entry' : 'entry';
     const link = document.createElement('a');
     link.className = 'watch';
     const target = playbackTarget(entry);
     const address = new URL(titleUrl(entry.url, stored, activeTab?.url));
+    const resolveImport = entry.accountOnly && entry.imported && entry.season && Number.isInteger(entry.episode) && !entry.translator;
+    if (resolveImport) address.searchParams.set('rezka_import', '1');
     if (target?.time) address.searchParams.set('rezka_resume', `${entry.translator}:${entry.season}:${entry.episode}:${target.time}`);
     if (target?.episode) address.hash = `t:${entry.translator}-s:${target.season}-e:${target.episode}`;
     const watchUrl = address.href;
@@ -102,6 +104,7 @@ async function render() {
     heading.className = 'heading';
     const title = document.createElement('strong');
     title.textContent = details?.title || cleanTitle(entry.title);
+    title.title = title.textContent;
     if (entry.current && currentPage?.playing) {
       const current = document.createElement('span');
       current.className = 'current-play';
@@ -136,13 +139,11 @@ async function render() {
     }
     const date = document.createElement('span');
     date.className = 'view-date';
-    date.textContent = entry.watchedAt || entry.updatedAt ? viewDate(entry.watchedAt || entry.updatedAt) : entry.dateLabel || '';
+    const viewedAt = entry.watchedAt || entry.updatedAt ? viewDate(entry.watchedAt || entry.updatedAt) : entry.dateLabel || '';
+    date.textContent = viewedAt ? `Последний просмотр: ${viewedAt}` : '';
     const titleLine = document.createElement('div');
     titleLine.className = 'title-line';
-    const provider = document.createElement('span');
-    provider.className = 'provider';
-    provider.textContent = providers[entry.provider]?.name || '';
-    titleLine.append(heading, date, provider);
+    titleLine.append(heading);
     link.onclick = async event => {
       if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
@@ -158,7 +159,9 @@ async function render() {
       episode.textContent = `${entry.season} сезон · ${entry.episode ?? entry.episodeLabel ?? '—'} серия`;
       progressLine.append(episode);
     }
-    if (entry.duration > 0 && Number.isFinite(entry.time)) {
+    const allWatched = !target && !remainingLabel(entry) && !entry.next && watchedAvailableEpisodes(entry);
+    const importedWatched = entry.accountOnly && entry.imported && entry.season && !entry.next && !remainingLabel(entry);
+    if (!allWatched && entry.duration > 0 && Number.isFinite(entry.time)) {
       const progress = document.createElement('progress');
       progress.max = entry.duration;
       progress.value = entry.time;
@@ -169,12 +172,13 @@ async function render() {
       progressLine.append(progress, minutes);
     }
     const continuation = target?.episode ? `Смотреть дальше ${target.episode} серию${target.season !== entry.season ? ` · ${target.season} сезон` : ''}`
-      : target?.time ? `Продолжить с ${playbackClock(target.time)}` : remainingLabel(entry) || entry.next;
+      : target?.time ? `Продолжить с ${playbackClock(target.time)}` : remainingLabel(entry) || entry.next
+        || (allWatched ? '✓ Все серии просмотрены' : importedWatched ? '✓ Просмотрено' : entry.accountOnly && entry.imported ? 'Продолжить просмотр' : '');
     if (continuation) {
       const hint = document.createElement('div');
-      hint.className = 'continuation';
+      hint.className = allWatched || importedWatched ? 'watched-status' : 'continuation';
       hint.title = continuation;
-      if (entry.nextUrl && !entry.translator) {
+      if (entry.nextUrl && !entry.translator && !resolveImport) {
         const target = new URL(titleUrl(entry.nextUrl, stored, activeTab?.url));
         if (providers.hdrezka.origins.includes(target.origin)) {
           hint.onclick = async event => {
@@ -185,10 +189,17 @@ async function render() {
           };
         }
       }
-      hint.textContent = continuation.replace(/^смотреть ещё/i, 'Смотреть дальше').replace(/ в \d+ сезоне$/i, '');
+      hint.textContent = continuation;
       progressLine.append(hint);
     }
     if (progressLine.childElementCount) link.append(progressLine);
+    const nextSeason = nextAvailableSeason(entry);
+    if (nextSeason && target?.season !== nextSeason) {
+      const seasonHint = document.createElement('div');
+      seasonHint.className = 'next-season';
+      seasonHint.textContent = `Доступен ${nextSeason} сезон`;
+      link.append(seasonHint);
+    }
     const edit = document.createElement('button');
     edit.textContent = 'Редактировать';
     edit.prepend(menuIcon('edit'));
@@ -353,6 +364,13 @@ async function render() {
     trash.onclick = () => { void action({ type: 'rezka:trash', entry }); };
     if (mainActions.childElementCount) controls.append(mainActions);
     controls.append(libraryActions, trash, source);
+    if (providers[entry.provider]) {
+      const provider = document.createElement('span');
+      provider.className = 'menu-provider';
+      provider.textContent = `Источник: ${providers[entry.provider].name}`;
+      controls.append(provider);
+    }
+    if (viewedAt) controls.append(date);
     row.append(link, menu, controls);
     function updateFavoriteBadge() {
       row.querySelector('.favorite-badge')?.remove();
@@ -426,22 +444,68 @@ document.querySelector('#read-account').onclick = async () => {
 };
 
 for (const tab of document.querySelectorAll('[data-library-view]')) tab.onclick = () => { libraryView = tab.dataset.libraryView; void render(); };
-document.querySelector('#search').oninput = () => { void render(); };
+document.querySelector('#search').oninput = () => { showRecentSearches(); void render(); };
 
 const settings = document.querySelector('#settings');
+const versionLabel = document.querySelector('#extension-version');
+versionLabel.textContent = `v${chrome.runtime.getManifest().version}`;
+const shortDate = date => date.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+fetch(chrome.runtime.getURL('build-info.json')).then(response => response.json()).then(({ commitDate, updatedAt, version, local }) => {
+  if (local && version !== chrome.runtime.getManifest().version) {
+    document.querySelector('#extension-date').textContent = '· обновите расширение';
+    return;
+  }
+  const date = local ? updatedAt : commitDate;
+  if (date) document.querySelector('#extension-date').textContent = `· ${shortDate(new Date(date))}`;
+  versionLabel.title = local ? 'Время обновления локальных файлов' : 'Дата коммита релиза';
+}).catch(() => {});
 document.querySelector('#open-settings').onclick = () => settings.showModal();
 document.querySelector('#close-settings').onclick = () => settings.close();
 const searchToggle = document.querySelector('#toggle-search');
 const searchBox = document.querySelector('.catalog-tools');
 const searchInput = document.querySelector('#search');
-function toggleSearch() {
-  searchBox.hidden = !searchBox.hidden;
-  searchToggle.setAttribute('aria-expanded', String(!searchBox.hidden));
-  if (searchBox.hidden) { searchInput.value = ''; void render(); searchToggle.focus(); }
-  else searchInput.focus();
+const recentSearches = document.querySelector('#recent-searches');
+let recentQueries = JSON.parse(localStorage.getItem('recentSearches') || '[]');
+function rememberSearch() {
+  const query = searchInput.value.trim();
+  if (!query) return;
+  recentQueries = [query, ...recentQueries.filter(item => item.toLocaleLowerCase() !== query.toLocaleLowerCase())].slice(0, 3);
+  localStorage.setItem('recentSearches', JSON.stringify(recentQueries));
 }
-searchToggle.onclick = toggleSearch;
-searchInput.onkeydown = event => { if (event.key === 'Escape') { event.preventDefault(); toggleSearch(); } };
+function showRecentSearches() {
+  recentSearches.replaceChildren();
+  recentSearches.hidden = searchBox.inert || !!searchInput.value.trim() || !recentQueries.length;
+  if (recentSearches.hidden) return;
+  recentSearches.append('Недавние:');
+  for (const query of recentQueries) {
+    const button = document.createElement('button');
+    button.textContent = query;
+    button.onmousedown = event => event.preventDefault();
+    button.onclick = () => { searchInput.value = query; searchInput.focus(); showRecentSearches(); void render(); };
+    recentSearches.append(button);
+  }
+}
+function toggleSearch(restoreFocus = true) {
+  const open = searchBox.inert;
+  searchBox.inert = !open;
+  document.querySelector('.catalog-categories').inert = open;
+  document.querySelector('.catalog-tabs').classList.toggle('search-open', open);
+  searchToggle.setAttribute('aria-expanded', String(open));
+  if (!open) { rememberSearch(); searchInput.value = ''; void render(); if (restoreFocus) searchToggle.focus(); }
+  else searchInput.focus();
+  showRecentSearches();
+}
+searchToggle.onclick = () => toggleSearch();
+searchInput.onkeydown = event => {
+  if (event.key === 'Escape') { event.preventDefault(); toggleSearch(); }
+  if (event.key === 'Enter') { event.preventDefault(); rememberSearch(); }
+};
+searchInput.onblur = event => {
+  if (event.relatedTarget === searchToggle || recentSearches.contains(event.relatedTarget)) return;
+  if (!searchInput.value.trim() && !searchBox.inert) {
+    toggleSearch(false);
+  } else rememberSearch();
+};
 
 
 document.querySelector('#delete-account-history').onclick = () => { void action({ type: 'rezka:delete-account-history' }); };

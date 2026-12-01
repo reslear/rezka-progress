@@ -20,6 +20,10 @@ out = root / "dist"
 out.mkdir(exist_ok=True)
 archive = out / f"rezka-progress-{version}.zip"
 subprocess.run(["git", "archive", "--format=zip", f"--output={archive}", "HEAD", *files], cwd=root, check=True)
+commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+commit_date = subprocess.check_output(["git", "show", "-s", "--format=%cI", "HEAD"], cwd=root, text=True).strip()
+with zipfile.ZipFile(archive, "a", compression=zipfile.ZIP_DEFLATED) as zipped:
+    zipped.writestr("build-info.json", json.dumps({"commit": commit, "commitDate": commit_date}))
 with zipfile.ZipFile(archive) as zipped:
     if zipped.testzip() is not None:
         raise SystemExit("ZIP integrity check failed")

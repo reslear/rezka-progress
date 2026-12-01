@@ -13,8 +13,9 @@ globalThis.RezkaParser = {
     const initial = Array.from(page.scripts).map(script => script.textContent.match(/initCDNSeriesEvents\(\s*(\d+)\s*,\s*(\d+)/)).find(Boolean);
     if (Number(initial?.[1]) !== entry.id) throw Error('Страница сериала недоступна');
     if (!entry.translatorName) throw Error('В истории нет названия озвучки');
+    const normalizeVoice = name => name.trim().replace(/\s*\(\d+\+\)\s*$/, '').toLocaleLowerCase();
     const voices = Array.from(page.querySelectorAll('.b-translator__item'))
-      .filter(item => item.textContent.trim() === entry.translatorName && Number(item.dataset.translator_id) > 0);
+      .filter(item => normalizeVoice(item.textContent) === normalizeVoice(entry.translatorName) && Number(item.dataset.translator_id) > 0);
     if (voices.length !== 1) throw Error('Озвучка не найдена однозначно');
     const translator = Number(voices[0].dataset.translator_id);
     const url = new URL(entry.url, 'https://hdrezka-home.tv');

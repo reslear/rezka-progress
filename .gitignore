@@ -6,3 +6,4 @@ rezka-progress-*.json
 *.zip
 dist/
 __pycache__/
+build-info.json

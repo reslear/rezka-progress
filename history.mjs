@@ -70,7 +70,13 @@ export function remainingLabel(entry) {
   if (!entry.season || !Number.isInteger(entry.remainingEpisodes)) return '';
   if (entry.remainingEpisodes <= 0) return '';
   const word = { one: 'серию', few: 'серии', many: 'серий', other: 'серии' }[new Intl.PluralRules('ru').select(entry.remainingEpisodes)];
-  return `Смотреть ещё ${entry.remainingEpisodes} ${word} в ${entry.season} сезоне`;
+  return `Ещё ${entry.remainingEpisodes} ${word} ${entry.season === 2 ? 'во' : 'в'} ${entry.season} сезоне`;
+}
+
+export function nextAvailableSeason(entry) {
+  if (!entry.season || !entry.availableEpisodes?.length) return null;
+  const seasons = entry.availableEpisodes.map(value => Number(value.split(':')[0])).filter(season => season > entry.season);
+  return seasons.length ? Math.min(...seasons) : null;
 }
 
 export function playbackTarget(entry) {
@@ -82,6 +88,13 @@ export function playbackTarget(entry) {
   if (next) return { season: next[0], episode: next[1] };
   if (!finished && entry.time > 0) return { time: entry.time };
   return null;
+}
+
+export function watchedAvailableEpisodes(entry) {
+  return !entry.accountOnly && entry.season > 0 && entry.duration > 0
+    && (entry.completed || entry.time >= entry.duration * 0.95)
+    && entry.availableEpisodes?.includes(`${entry.season}:${entry.episode}`)
+    && !playbackTarget(entry);
 }
 
 export function playbackClock(seconds) {
@@ -140,7 +153,7 @@ export function catalogTitles(stored, current = null) {
     .sort((a, b) => Number(b.current) - Number(a.current) || (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 
-export function titleSearchScore(title, query) {
+function scoreTitle(title, query) {
   const normalize = value => value.toLocaleLowerCase().replaceAll('ё', 'е').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const text = normalize(title);
   const search = normalize(query);
@@ -171,7 +184,21 @@ export function titleSearchScore(title, query) {
 }
 
 
+export function titleSearchScore(title, query) {
+  const english = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`";
+  const russian = 'йцукенгшщзхъфывапролджэячсмитьбюё';
+  const switched = query.toLocaleLowerCase().split('').map(char => {
+    const index = english.indexOf(char);
+    return index === -1 ? char : russian[index];
+  }).join('');
+  return Math.min(scoreTitle(title, query), scoreTitle(title, switched));
+}
+
 export function catalogViewEntries(catalog, view, query = '') {
+  if (query) return catalog.filter(entry => entry.libraryState !== 'trash')
+    .map(entry => ({ ...entry, searchScore: titleSearchScore(entry.title, query) }))
+    .filter(entry => Number.isFinite(entry.searchScore))
+    .sort((a, b) => a.searchScore - b.searchScore);
   let entries = catalog.filter(entry => view === 'favorites' ? entry.favorite && entry.libraryState === 'active'
     : entry.libraryState === (view === 'all' || view === 'recent' ? 'active' : view));
   if (view === 'recent') {

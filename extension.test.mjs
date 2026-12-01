@@ -3,13 +3,22 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { origins, latestTitles, pendingTitles, mergeBackup, viewDate, remainingLabel, canSaveToAccount, restoreAppBackup, titlePath, normalizeTitleUrls, playbackTarget, playbackClock } from './history.mjs';
+import { origins, latestTitles, pendingTitles, mergeBackup, viewDate, remainingLabel, nextAvailableSeason, canSaveToAccount, restoreAppBackup, titlePath, normalizeTitleUrls, playbackTarget, playbackClock, watchedAvailableEpisodes } from './history.mjs';
 
 const entry = (overrides = {}) => ({
   key: 'progress:14068:110:15:39', id: 14068, translator: 110, season: 15, episode: 39,
   title: 'Солдаты', time: 120, duration: 2880.117, updatedAt: 100000,
   url: 'https://hdrezka-home.tv/series/drama/14068-soldaty-2004-latest.html#t:110-s:15-e:39',
   source: 'guest', sync: { state: 'pending' }, remainingEpisodes: 44, ...overrides
+});
+
+test('marks all available episodes watched only with a finished last known episode', () => {
+  const last = entry({ time: 2736, duration: 2880, availableEpisodes: ['15:39'] });
+  assert.equal(watchedAvailableEpisodes(last), true);
+  assert.equal(watchedAvailableEpisodes({ ...last, time: 100 }), false);
+  assert.equal(watchedAvailableEpisodes({ ...last, availableEpisodes: ['15:39', '16:1'] }), false);
+  assert.equal(watchedAvailableEpisodes({ ...last, availableEpisodes: [] }), false);
+  assert.equal(watchedAvailableEpisodes({ ...last, accountOnly: true }), false);
 });
 const read = name => readFileSync(new URL(name, import.meta.url), 'utf8');
 
@@ -22,6 +31,12 @@ test('playback target resumes precisely or advances to the next known episode', 
   assert.equal(playbackTarget(entry({ accountOnly: true })), null);
   assert.equal(playbackClock(233), '3:53');
   assert.equal(playbackClock(3665), '1:01:05');
+});
+
+test('finds the next season only from known available episodes', () => {
+  assert.equal(nextAvailableSeason(entry({ season: 2, availableEpisodes: ['4:1', '2:8', '3:2', '3:1'] })), 3);
+  assert.equal(nextAvailableSeason(entry({ season: 2, availableEpisodes: ['2:8'] })), null);
+  assert.equal(nextAvailableSeason(entry({ season: 2 })), null);
 });
 
 function app(origin = 'https://hdrezka-home.tv') {
@@ -147,7 +162,8 @@ test('continue list uses calendar dates and correct remaining episode wording', 
   const now = new Date(2026, 10, 17, 12);
   assert.equal(viewDate(new Date(2026, 10, 17, 1).getTime(), now), 'Сегодня');
   assert.equal(viewDate(new Date(2026, 10, 16, 22).getTime(), now), 'Вчера');
-  assert.equal(remainingLabel(entry()), 'Смотреть ещё 44 серии в 15 сезоне');
+  assert.equal(remainingLabel(entry()), 'Ещё 44 серии в 15 сезоне');
+  assert.equal(remainingLabel(entry({ season: 2, remainingEpisodes: 2 })), 'Ещё 2 серии во 2 сезоне');
   assert.equal(remainingLabel(entry({ remainingEpisodes: null })), '');
   assert.equal(latestTitles([entry({ updatedAt: 200 }), entry({ updatedAt: 100 })]).length, 1);
 });
@@ -348,7 +364,7 @@ test('catalog does not use remaining episodes from a different voice or viewing 
   assert.equal(catalogTitles(stored)[0].next, null);
   local.availableEpisodes = ['15:39', '15:40', '15:42', '16:1'];
   assert.equal(catalogTitles(stored)[0].remainingEpisodes, 2);
-  assert.equal(remainingLabel(catalogTitles(stored)[0]), 'Смотреть ещё 2 серии в 15 сезоне');
+  assert.equal(remainingLabel(catalogTitles(stored)[0]), 'Ещё 2 серии в 15 сезоне');
 });
 
 test('fuzzy title search accepts typos, abbreviations and word prefixes, ranking exact matches first', async () => {
@@ -358,6 +374,9 @@ test('fuzzy title search accepts typos, abbreviations and word prefixes, ranking
   assert.ok(Number.isFinite(titleSearchScore('Король Талсы', 'крл тлс')));
   assert.ok(Number.isFinite(titleSearchScore('Король Талсы', 'тал кор')));
   assert.equal(titleSearchScore('Ёлки', 'елки'), 0);
+  assert.equal(titleSearchScore('Солдаты', 'cjklfns'), 0);
+  assert.ok(Number.isFinite(titleSearchScore('Король Талсы', 'rjhjkm nfkcs')));
+  assert.equal(titleSearchScore('Friends', 'friends'), 0);
   assert.equal(titleSearchScore('Солдаты', 'автомобиль'), Infinity);
   assert.equal(titleSearchScore('Солдаты', ''), 0);
 });
@@ -501,6 +520,28 @@ test('import link resolver uses the named translator rather than the page defaul
   assert.throws(() => RezkaParser.resolveContinueLink(page, { ...imported, translatorName: null }), /нет названия/);
   assert.throws(() => RezkaParser.resolveContinueLink({ ...page, scripts: [] }, imported), /недоступна/);
   assert.throws(() => RezkaParser.resolveContinueLink({ ...page, querySelectorAll: () => [voice(110, 'Оригинал'), voice(111, 'Оригинал')] }, imported), /однозначно/);
+  const uncensored = { ...imported, translatorName: 'без цензуры' };
+  assert.equal(RezkaParser.resolveContinueLink({ ...page, querySelectorAll: () => [voice(232, 'С цензурой'), voice(110, 'Без цензуры (18+)')] }, uncensored).translator, 110);
+  assert.throws(() => RezkaParser.resolveContinueLink({ ...page, querySelectorAll: () => [voice(110, 'Без цензуры'), voice(111, 'Без цензуры (18+)')] }, uncensored), /однозначно/);
+});
+
+test('import falls back to the current voice and keeps the saved episode when voice is unknown', async () => {
+  const location = new URL('https://hdrezka-home.tv/series/drama/14068-soldaty.html?rezka_import=1#continue');
+  let destination;
+  location.replace = url => { destination = new URL(url); };
+  const voice = { dataset: { translator_id: '232' }, textContent: 'Другая озвучка' };
+  const document = { body: {}, title: 'Солдаты', scripts: [{ textContent: 'initCDNSeriesEvents(14068, 232)' }],
+    createElement() { return { style: {}, append() {} }; }, addEventListener() {},
+    querySelector(selector) { return selector === '.b-translator__item.active' ? voice : null; },
+    querySelectorAll(selector) { return selector === '.b-translator__item' ? [voice] : []; } };
+  runInNewContext(read('content.js'), { RezkaParser, document, location, URL, Date,
+    MutationObserver: class { observe() {} }, window: { addEventListener() {} },
+    chrome: { runtime: { id: 'extension', onMessage: { addListener() {} }, async sendMessage() { return { ok: true }; } },
+      storage: { local: { async get(key) { return key === 'accountHistory' ? { accountHistory: { entries: [{ id: 14068, season: 2, episode: 6, translatorName: 'Без цензуры' }] } } : {}; } }, onChanged: { addListener() {} } } } });
+  await new Promise(setImmediate);
+  assert.equal(destination.hash, '#t:232-s:2-e:6');
+  assert.equal(destination.searchParams.get('rezka_voice'), 'Без цензуры');
+  assert.equal(destination.searchParams.has('rezka_import'), false);
 });
 
 test('trash preserves progress and favorites and restores only selected entries to their prior section', async () => {
@@ -752,12 +793,12 @@ test('homepage updates highlight library IDs and react to removal and restored b
   assert.equal(rows[1].muted, false);
 });
 
-test('uninterested titles appear only in their own library tab and survive backups', async () => {
+test('uninterested titles stay in their library tab and appear in global search after backup', async () => {
   const { catalogTitles, catalogViewEntries } = await import('./history.mjs');
   const state = { theme: 'dark', accountHistory: { entries: [{ id: 42, url: '/films/drama/42-title.html', title: 'Неинтересный фильм', dateLabel: '18-11-2026' }] }, 'library:42': { state: 'uninterested', favorite: true, entry: { id: 42, title: 'Неинтересный фильм' } } };
   const catalog = catalogTitles(restoreAppBackup({ format: 'rezka-progress', version: 2, state }));
   for (const view of ['recent', 'all', 'favorites', 'archived', 'hidden']) {
-    assert.equal(catalogViewEntries(catalog, view, 'фильм').length, 0);
+    assert.deepEqual(catalogViewEntries(catalog, view, 'фильм').map(entry => entry.id), [42]);
   }
   assert.deepEqual(catalogViewEntries(catalog, 'uninterested').map(entry => entry.id), [42]);
 });
@@ -776,12 +817,12 @@ test('timeline highlights only later episodes in a watched voice', () => {
   assert.equal(RezkaParser.hasNewEpisode(stored, 42, 2, 0, 'TVShows'), false);
 });
 
-test('current title is pinned once in every tab even without watch history or matching search', async () => {
+test('current title is pinned in every tab but must match a search', async () => {
   const { catalogViewEntries } = await import('./history.mjs');
   const current = { id: 42, title: 'Текущий', current: true, libraryState: 'uninterested' };
   for (const view of ['recent', 'all', 'favorites', 'archived', 'hidden', 'uninterested']) {
     assert.deepEqual(catalogViewEntries([current], view).map(entry => entry.id), [42]);
-    assert.deepEqual(catalogViewEntries([current], view, 'другой').map(entry => entry.id), [42]);
+    assert.deepEqual(catalogViewEntries([current], view, 'другой').map(entry => entry.id), []);
   }
 });
 
@@ -816,4 +857,13 @@ test('paginated catalog outlines new episodes and known films, excluding dismiss
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(rows.map(row => row.classes['rezka-progress-in-library']), [true, false, true, false, false]);
   assert.equal(rows[3].classes['rezka-progress-uninterested'], true);
+});
+
+
+test('search covers every collection without including trash or limiting recent results', async () => {
+  const { catalogViewEntries } = await import('./history.mjs');
+  const titles = ['active', 'archived', 'hidden', 'uninterested', 'trash'].map((libraryState, id) => ({ id, title: 'Фильм', libraryState }));
+  for (const view of ['recent', 'all', 'favorites', 'archived', 'hidden', 'uninterested']) {
+    assert.deepEqual(catalogViewEntries(titles, view, 'фильм').map(entry => entry.id), [0, 1, 2, 3]);
+  }
 });

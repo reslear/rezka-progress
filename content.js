@@ -14,13 +14,22 @@
   let revision = 0;
   const resumeParam = new URL(location.href).searchParams.get('rezka_resume');
   let pendingResume = resumeParam ? resumeParam.split(':').map(Number) : null;
+  let pendingImport = new URL(location.href).searchParams.has('rezka_import');
+  const importedVoice = new URL(location.href).searchParams.get('rezka_voice');
   const panel = document.createElement('div');
   panel.style.cssText = 'padding:12px;color:#ddd;background:#242424;font:14px system-ui;display:flex;gap:12px;align-items:center;flex-wrap:wrap';
   const status = document.createElement('span');
   const syncStatus = document.createElement('span');
+  const voiceStatus = document.createElement('span');
+  if (importedVoice) {
+    voiceStatus.textContent = `Озвучка в истории: ${importedVoice}. Выбери её вручную.`;
+    const url = new URL(location.href);
+    url.searchParams.delete('rezka_voice');
+    history.replaceState(history.state, '', url);
+  }
   const resume = document.createElement('button');
   resume.hidden = true;
-  panel.append(status, resume, syncStatus);
+  panel.append(status, resume, syncStatus, voiceStatus);
 
   function loggedIn() {
     return !!document.querySelector('a[href="/continue/"]');
@@ -35,6 +44,7 @@
     const voice = document.querySelector('.b-translator__item.active');
     const pageUrl = new URL(location.href);
     pageUrl.searchParams.delete('rezka_resume');
+    pageUrl.searchParams.delete('rezka_import');
     const info = Array.from(document.querySelectorAll('.b-post__info tr, .b-post__infotable tr'))
       .find(row => /Дата выхода|Год выхода/i.test(row.textContent))?.textContent || '';
     return {
@@ -176,6 +186,31 @@
   }
 
   function scan() {
+    if (pendingImport && initial && document.querySelectorAll('.b-translator__item').length) {
+      pendingImport = false;
+      void chrome.storage.local.get('accountHistory').then(({ accountHistory }) => {
+        const entry = accountHistory?.entries.find(item => item.id === Number(route[2]));
+        try {
+          const resolved = RezkaParser.resolveContinueLink(document, entry);
+          const url = new URL(location.href);
+          url.searchParams.delete('rezka_import');
+          url.hash = new URL(resolved.url, location.origin).hash;
+          location.replace(url.href);
+        } catch {
+          const url = new URL(location.href);
+          url.searchParams.delete('rezka_import');
+          const translator = Number(document.querySelector('.b-translator__item.active')?.dataset.translator_id || initial?.[2]);
+          if (entry?.season && Number.isInteger(entry.episode) && translator) {
+            url.hash = `t:${translator}-s:${entry.season}-e:${entry.episode}`;
+            url.searchParams.set('rezka_voice', entry.translatorName || 'не указана');
+            location.replace(url.href);
+          } else {
+            history.replaceState(history.state, '', url);
+            voiceStatus.textContent = `Озвучка в истории: ${entry?.translatorName || 'не указана'}. Выбери озвучку и серию вручную.`;
+          }
+        }
+      });
+    }
     void savePage();
     const holder = document.querySelector('#cdnplayer-container');
     if (holder && !panel.isConnected) holder.after(panel);

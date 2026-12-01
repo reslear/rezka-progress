@@ -8,6 +8,7 @@
     color-scheme: light;
     --bg: #fff; --text: #202631; --muted: #737d8b; --hover: #f2f5f9;
     --voice-text: #3f608a; --voice-bg: #eaf1fa; --new-text: #267349; --new-bg: #e7f5ec;
+    --voice-label-text: #75557c; --voice-label-bg: #f3ebf4;
     --detail: #505c6d; --warning: #8c681d; --track: #e1e7ef; --accent: #689bd3;
     --border: #dce2ea; --button: #556173; --dialog: #fff; --input: #f7f9fc;
     --danger: #b74242; --primary: #416a9c; --primary-border: #416a9c;
@@ -16,6 +17,7 @@
     color-scheme: dark;
     --bg: #16181c; --text: #eceef2; --muted: #8994a4; --hover: #20242b;
     --voice-text: #b6c8e4; --voice-bg: #283344; --new-text: #9de0b9; --new-bg: #22382d;
+    --voice-label-text: #d7b8dc; --voice-label-bg: #3a2c3c;
     --detail: #c1c7d0; --warning: #bbaa87; --track: #343c48; --accent: #86b8eb;
     --border: #353d49; --button: #bcc5d2; --dialog: #1d222a; --input: #15191f;
     --danger: #e8a1a1; --primary: #304661; --primary-border: #4a6586;
@@ -25,6 +27,7 @@
     color-scheme: dark;
     --bg: #16181c; --text: #eceef2; --muted: #8994a4; --hover: #20242b;
     --voice-text: #b6c8e4; --voice-bg: #283344; --new-text: #9de0b9; --new-bg: #22382d;
+    --voice-label-text: #d7b8dc; --voice-label-bg: #3a2c3c;
     --detail: #c1c7d0; --warning: #bbaa87; --track: #343c48; --accent: #86b8eb;
     --border: #353d49; --button: #bcc5d2; --dialog: #1d222a; --input: #15191f;
     --danger: #e8a1a1; --primary: #304661; --primary-border: #4a6586;
@@ -33,11 +36,20 @@
   * { box-sizing: border-box; }
   body { width: 560px; margin: 0; font: 13px/1.45 system-ui; background: var(--bg); color: var(--text); }
   main { max-height: 430px; overflow-y: auto; padding: 0 10px 10px; }
-  .catalog-tools { display:flex; gap:8px; padding:0 20px 12px; }
-  .catalog-tools input { flex:1; min-width:0; }
-  .catalog-tabs { display:flex; flex-wrap:wrap; gap:6px; padding:14px 20px 8px; }
+  .catalog-tools { flex:0 1 0; min-width:0; overflow:hidden; opacity:0; transition:flex-basis .26s cubic-bezier(.34, 1.25, .64, 1), opacity .16s ease; }
+  .catalog-tools { position:relative; }
+  .catalog-tools input { width:100%; height:30px; margin:0; padding:0 8px 0 30px; font-size:11px; }
+  .search-icon { position:absolute; left:9px; top:7px; width:16px; height:16px; fill:none; stroke:var(--muted); stroke-width:1.8; stroke-linecap:round; pointer-events:none; }
+  .recent-searches { display:flex; align-items:center; gap:6px; padding:0 20px 8px; color:var(--muted); font-size:11px; }
+  .recent-searches[hidden] { display:none; }
+  .recent-searches button { padding:3px 7px; }
+  .catalog-categories { display:flex; gap:6px; flex:1 1 100%; min-width:0; overflow:hidden; opacity:1; transition:flex-basis .26s cubic-bezier(.34, 1.25, .64, 1), opacity .16s ease; }
+  .catalog-tabs.search-open .catalog-categories { flex:0 1 0; opacity:0; }
+  .catalog-tabs.search-open .catalog-tools { flex:1 1 100%; opacity:1; }
+  @media (prefers-reduced-motion: reduce) { .catalog-categories, .catalog-tools { transition:none; } }
+  .catalog-tabs { display:flex; align-items:center; gap:6px; padding:14px 20px 8px; }
   .catalog-tabs [aria-pressed="true"] { background:var(--hover); color:var(--text); border-color:var(--accent); }
-  .progress-line { display:flex; align-items:center; gap:8px; margin-top:6px; }
+  .progress-line { display:flex; align-items:center; gap:8px; margin-top:4px; }
   .progress-line progress { flex:1; min-width:24px; width:0; margin:0; }
   .progress-line .minutes { flex-shrink:0; color:var(--muted); font-size:11px; }
   .card-menu { position:fixed; margin:0; left:auto; bottom:auto; padding:4px; border:1px solid var(--border); border-radius:8px; background:var(--dialog); color:var(--text); min-width:175px; }
@@ -48,28 +60,30 @@
   .menu-group + .menu-group { border-top:1px solid var(--border); margin-top:3px; padding-top:5px; }
   .card-menu .menu-trash { color:var(--danger); border-top:1px solid var(--border); border-radius:0 0 5px 5px; margin-top:3px; padding-top:8px; }
   .card-menu [aria-pressed="true"] svg { fill:var(--voice-bg); }
-  .catalog-tools[hidden] { display:none; }
-  #toggle-search { margin-left:auto; }
+  .catalog-icon { display:inline-flex; align-items:center; justify-content:center; width:30px; height:30px; padding:0; }
+  .catalog-icon svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
   #settings-message { color:var(--muted); font-size:11px; }
   .empty { padding: 28px 10px; color: var(--muted); text-align: center; }
   .entry { position: relative; padding: 2px; margin-bottom: 4px; border-radius: 10px; }
   .entry:hover { background: var(--hover); }
+  .entry.current-entry { background:var(--hover); }
+  .current-entry .watch { cursor:default; }
   .watch { display: block; padding: 12px 10px; color: inherit; text-decoration: none; border-radius: 8px; }
-  .watch.with-poster { display:grid; grid-template-columns:32px minmax(0, 1fr); column-gap:10px; align-items:start; }
-  .poster { width:32px; height:48px; object-fit:cover; border-radius:4px; grid-column:1; grid-row:1 / span 2; }
-  .with-poster .title-line, .with-poster .progress-line { grid-column:2; }
+  .watch.with-poster { position:relative; min-height:72px; padding-left:52px; }
+  .poster { position:absolute; left:10px; top:12px; width:32px; height:48px; object-fit:cover; border-radius:4px; }
   .title-line { display: flex; align-items: baseline; gap: 10px; }
-  .view-date { margin-left: auto; flex-shrink: 0; color: var(--muted); font-size: 11px; white-space: nowrap; }
+  .view-date { padding:3px 7px 7px; color:var(--muted); font-size:10px; }
+  .menu-provider { padding:3px 7px; color:var(--muted); font-size:10px; }
   .heading { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  strong { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+  .heading strong { min-width:0; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:15px; font-weight:600; }
   .voice, .new { padding: 2px 7px; border-radius: 5px; font-size: 10px; font-weight: 500; }
-  .voice { color: var(--voice-text); background: var(--voice-bg); }
+  .voice { color: var(--voice-label-text); background: var(--voice-label-bg); }
   .new { color: var(--new-text); background: var(--new-bg); }
   .entry-source { padding:7px 7px 3px; border-top:1px solid var(--border); color:var(--muted); font-size:10px; }
   .favorite-badge { position:absolute; right:10px; bottom:3px; color:#e9b94e; font-size:16px; line-height:1; pointer-events:none; animation:star-appear .25s ease-out both; }
   @keyframes star-appear { from { opacity:0; transform:scale(.7); } to { opacity:1; transform:scale(1); } }
   @media (prefers-reduced-motion: reduce) { .favorite-badge { animation:none; } }
-  .favorite-badge.on-poster { left:34px; right:auto; top:8px; bottom:auto; text-shadow:0 1px 3px #000; }
+  .favorite-badge.on-poster { left:35px; right:auto; top:10px; bottom:auto; font-size:12px; text-shadow:0 1px 3px #000; }
   #trash-list input { width:auto; margin:0 8px 0 0; }
   #trash-list { max-height:300px; overflow-y:auto; }
   .settings-note, #providers p { color:var(--muted); font-size:11px; }
@@ -78,10 +92,11 @@
   .title-meta { color:var(--muted); font-size:11px; white-space:nowrap; }
   .episode { color: var(--detail); font-size: 12px; white-space: nowrap; }
   .current-play { width:0; height:0; border-top:5px solid transparent; border-bottom:5px solid transparent; border-left:8px solid var(--accent); flex-shrink:0; }
-  .provider { flex-shrink:0; color:var(--muted); font-size:10px; }
-  .title-line { margin-bottom:4px; padding-right:30px; }
+  .title-line { padding-right:30px; }
   .title-line .heading { flex:1; min-width:0; flex-wrap:wrap; }
-  .continuation { margin-left:auto; min-width:0; max-width:190px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex-shrink:1; padding:2px 6px; border-radius:5px; background:var(--voice-bg); color:var(--voice-text); font-size:11px; font-weight:500; line-height:1.4; }
+  .continuation { margin-left:auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex-shrink:1; padding:2px 6px; border-radius:5px; background:var(--voice-bg); color:var(--voice-text); font-size:11px; font-weight:500; line-height:1.4; }
+  .watched-status { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--new-text); font-size:11px; }
+  .next-season { margin-top:4px; color:var(--muted); font-size:11px; }
   .meta { display: flex; justify-content: space-between; gap: 12px; margin-top: 4px; color: var(--muted); font-size: 11px; }
   .release-error { color: var(--warning); margin-top: 5px; font-size: 11px; }
   progress { display: block; width: 100%; height: 3px; margin-top: 10px; border: 0; border-radius: 3px; overflow: hidden; appearance: none; background: var(--track); }
@@ -138,6 +153,12 @@
   .provider-mirrors { list-style:none; padding:0; margin:8px 0; display:grid; grid-template-columns:1fr 1fr; gap:4px 12px; color:var(--detail); font-size:11px; }
   #providers summary { color:var(--muted); font-size:11px; }
   #settings-message:empty { display:none; }
+  .about-info { display:flex; align-items:center; gap:6px; color:var(--muted); font-size:11px; line-height:16px; }
+  .about-version, .about-project { display:flex; align-items:center; gap:5px; }
+  .about-version .voice { display:inline-flex; align-items:center; line-height:16px; }
+  .about-info a { display:inline-flex; align-items:center; gap:5px; color:var(--text); font-size:11px; font-weight:600; line-height:16px; text-decoration:none; }
+  .about-info a:hover { color:var(--accent); }
+  .about-info a svg { width:14px; height:14px; fill:currentColor; }
   .viewing-summary { color:var(--muted); font-size:12px; }
   .viewing-list { max-height:300px; overflow-y:auto; }
   .viewing-group { padding:10px 0 4px; border-bottom:1px solid var(--border); }
@@ -153,19 +174,22 @@
   .viewing-remove svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
 </style>
 <nav class="catalog-tabs" aria-label="Разделы каталога">
+<div class="catalog-categories">
 <button data-library-view="recent" aria-pressed="true">Продолжить</button>
 <button data-library-view="all" aria-pressed="false">Все</button>
 <button data-library-view="favorites" aria-pressed="false">Избранное</button>
 <button data-library-view="archived" aria-pressed="false">Архив</button>
 <button data-library-view="hidden" aria-pressed="false">Скрытые</button>
 <button data-library-view="uninterested" aria-pressed="false">Неинтересно</button>
-<button id="toggle-search" aria-label="Поиск" title="Поиск" aria-expanded="false" aria-controls="search-box">⌕</button>
-<button id="open-settings" aria-label="Настройки" title="Настройки">⚙</button>
-</nav>
-<div class="catalog-tools" id="search-box" hidden>
-<input id="search" type="search" placeholder="Найти фильм или сериал" aria-label="Поиск по каталогу">
-
 </div>
+<div class="catalog-tools" id="search-box" inert>
+<svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg>
+<input id="search" type="search" placeholder="Поиск по всем коллекциям" aria-label="Поиск по каталогу">
+</div>
+<button id="toggle-search" class="catalog-icon" aria-label="Поиск" title="Поиск" aria-expanded="false" aria-controls="search-box"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg></button>
+<button id="open-settings" class="catalog-icon" aria-label="Настройки" title="Настройки"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2 M12 19v2 M3 12h2 M19 12h2 M5.6 5.6 7 7 M17 17l1.4 1.4 M5.6 18.4 7 17 M17 7l1.4-1.4"/><circle cx="12" cy="12" r="7"/></svg></button>
+</nav>
+<div class="recent-searches" id="recent-searches" hidden></div>
 <main>
 <section id="history" aria-label="Локальная история просмотров"></section>
 
@@ -199,6 +223,9 @@
 </section>
 </section>
 <p id="settings-message" role="status"></p>
+<section class="settings-section" aria-label="О расширении">
+<div class="about-info"><a href="https://github.com/reslear/rezka-progress" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .75a11.25 11.25 0 0 0-3.56 21.92c.56.1.77-.24.77-.54v-2.1c-3.13.68-3.79-1.33-3.79-1.33-.51-1.3-1.25-1.65-1.25-1.65-1.02-.7.08-.69.08-.69 1.13.08 1.73 1.16 1.73 1.16 1 1.72 2.64 1.22 3.28.94.1-.73.39-1.22.71-1.5-2.5-.29-5.13-1.25-5.13-5.57 0-1.23.44-2.23 1.16-3.02-.12-.28-.5-1.43.11-2.98 0 0 .95-.3 3.1 1.15a10.8 10.8 0 0 1 5.64 0c2.15-1.45 3.09-1.15 3.09-1.15.62 1.55.23 2.7.12 2.98a4.34 4.34 0 0 1 1.15 3.02c0 4.33-2.63 5.28-5.14 5.56.4.35.76 1.03.76 2.08v3.08c0 .3.2.65.78.54A11.25 11.25 0 0 0 12 .75Z"/></svg>rezka-progress</a><div class="about-version"><span id="extension-version" class="voice"></span><span id="extension-date"></span></div></div>
+</section>
 </div>
 <input id="backup" type="file" accept="application/json,application/gzip,.json,.gz" hidden>
 </dialog>

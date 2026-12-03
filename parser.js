@@ -5,9 +5,9 @@ globalThis.RezkaParser = {
     const entries = [
       ...(stored.accountHistory?.entries || []),
       ...Object.entries(stored).filter(([key]) => key.startsWith('progress:')).map(([, entry]) => entry)
-    ].filter(entry => entry.id === id && entry.season && Number.isInteger(entry.episode)
-      && (!voice || entry.translatorName === voice));
-    return entries.length > 0 && entries.every(entry => season > entry.season || season === entry.season && episode > entry.episode);
+    ].filter(entry => entry.id === id && entry.season && Number.isInteger(entry.episode));
+    return entries.some(entry => !voice || entry.translatorName === voice)
+      && entries.every(entry => season > entry.season || season === entry.season && episode > entry.episode);
   },
   resolveContinueLink(page, entry) {
     const initial = Array.from(page.scripts).map(script => script.textContent.match(/initCDNSeriesEvents\(\s*(\d+)\s*,\s*(\d+)/)).find(Boolean);

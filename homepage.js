@@ -55,22 +55,24 @@
   }
 
   function highlight() {
-    const known = new Set((stored.accountHistory?.entries || []).map(entry => entry.id));
+    const watched = new Set((stored.accountHistory?.entries || []).map(entry => entry.id));
     for (const [key, entry] of Object.entries(stored)) {
-      if (/^(page|progress):/.test(key)) known.add(entry.id);
-      if (key.startsWith('library:') && entry.entry) known.add(entry.entry.id);
+      if (key.startsWith('progress:') && entry.time > 0) watched.add(entry.id);
     }
     for (const row of document.querySelectorAll('.b-seriesupdate__block_list_item, .b-content__inline_item')) {
       const link = row.querySelector('a[href]');
-      const id = link && Number(new URL(link.href, location.origin).pathname.match(/^\/(?:series|films|cartoons|animation)\/[^/]+\/(\d+)-/)?.[1]);
+      if (!link) continue;
+      const path = new URL(link.href, location.origin).pathname;
+      const id = Number(path.match(/^\/(?:series|films|cartoons|animation)\/[^/]+\/(\d+)-/)?.[1]);
       const timeline = row.matches('.b-seriesupdate__block_list_item');
       const state = stored[`library:${id}`]?.state || 'active';
       const info = row.querySelector('.b-content__inline_item-cover .info')?.textContent || '';
+      const release = timeline ? row.querySelector('.cell-2')?.textContent || '' : '';
       const season = Number(timeline ? row.querySelector('.season')?.textContent.match(/\d+/)?.[0] : info.match(/(\d+)\s+сезон/)?.[1]);
-      const episode = Number(timeline ? row.querySelector('.cell-2')?.textContent.match(/^\s*(\d+)\s+сери/)?.[1] : info.match(/(\d+)\s+сери/)?.[1]);
-      const voice = row.querySelector('.cell-2 i')?.textContent.trim().replace(/^\((.*)\)$/, '$1');
-      const isFilm = !timeline && new URL(link.href, location.origin).pathname.startsWith('/films/');
-      row.classList.toggle('rezka-progress-in-library', state === 'active' && (isFilm ? known.has(id) : RezkaParser.hasNewEpisode(stored, id, season, episode, timeline ? voice : null)));
+      const episode = Number(timeline ? release.match(/^\s*(\d+)\s+сери/)?.[1] : info.match(/(\d+)\s+сери/)?.[1]);
+      const voice = timeline && (row.querySelector('.cell-2 i')?.textContent || release.match(/(\(.+\))\s*$/)?.[1])?.trim().replace(/^\((.*)\)$/, '$1').trim();
+      const isFilm = !timeline && path.startsWith('/films/');
+      row.classList.toggle('rezka-progress-in-library', state === 'active' && (isFilm ? watched.has(id) : RezkaParser.hasNewEpisode(stored, id, season, episode, voice)));
       row.classList.toggle('rezka-progress-uninterested', stored[`library:${id}`]?.state === 'uninterested');
       if (timeline && id) addMenu(row, link, id);
     }

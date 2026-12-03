@@ -743,14 +743,14 @@ test('mirror detection preserves explicit preference and URL migration covers st
   assert.equal(state.requests.length, 0);
 });
 
-test('homepage updates highlight library IDs and react to removal and restored backups', async () => {
-  const rows = [14068, 42, 99, 77].map(id => ({
+test('homepage updates highlight new episodes and react to removal and restored backups', async () => {
+  const rows = [14068, 42, 99, 77, 79994, 79994, 79994].map((id, index) => ({
     marked: false,
     muted: false,
     matches() { return true; },
     querySelector(selector) {
-      if (selector === '.season') return { textContent: '(1 сезон)' };
-      if (selector === '.cell-2') return { textContent: '3 серия' };
+      if (selector === '.season') return { textContent: id === 79994 ? '(2 сезон)' : '(1 сезон)' };
+      if (selector === '.cell-2') return { textContent: ['5 серия(TVShows)', '6 серия(TVShows)', '6 серия(Octopus)'][index - 4] || '3 серия' };
       if (selector === '.cell-2 i') return null;
       if (selector === '.rezka-progress-menu') return { options: [] };
       return { href: `https://rezka.ag/series/drama/${id}-title.html` };
@@ -760,7 +760,8 @@ test('homepage updates highlight library IDs and react to removal and restored b
   let changed, mutated;
   const stored = {
     'progress:14068:1:1:1': { id: 14068, season: 1, episode: 1 },
-    accountHistory: { entries: [{ id: 42, season: 1, episode: 2 }] },
+    accountHistory: { entries: [{ id: 42, season: 1, episode: 2 }, { id: 79994, season: 2, episode: 4, translatorName: 'TVShows' }] },
+    'progress:79994:1:2:5': { id: 79994, season: 2, episode: 5, translatorName: 'лостфильм (LostFilm)', time: 62.34 },
     'progress:99:1:1:1': { id: 99, season: 1, episode: 1 },
     'library:99': { state: 'trash', entry: { id: 99 } }
   };
@@ -777,9 +778,9 @@ test('homepage updates highlight library IDs and react to removal and restored b
     } }
   });
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(rows.map(row => row.marked), [true, true, false, false]);
+  assert.deepEqual(rows.map(row => row.marked), [true, true, false, false, false, true, false]);
   changed({ 'progress:14068:1:1:1': {}, 'library:99': { newValue: { state: 'active', entry: { id: 99 } } } }, 'local');
-  assert.deepEqual(rows.map(row => row.marked), [false, true, true, false]);
+  assert.deepEqual(rows.map(row => row.marked), [false, true, true, false, false, true, false]);
   changed({ 'page:77': { newValue: { id: 77 } } }, 'sync');
   assert.equal(rows[3].marked, false);
   stored['progress:77:1:1:1'] = { id: 77, season: 1, episode: 1 };
@@ -815,6 +816,9 @@ test('timeline highlights only later episodes in a watched voice', () => {
   assert.equal(RezkaParser.hasNewEpisode(stored, 42, 2, 5, 'Octopus'), false);
   assert.equal(RezkaParser.hasNewEpisode({}, 42, 2, 5, 'TVShows'), false);
   assert.equal(RezkaParser.hasNewEpisode(stored, 42, 2, 0, 'TVShows'), false);
+  stored['progress:42:2:2:5'] = { id: 42, season: 2, episode: 5, translatorName: 'LostFilm' };
+  assert.equal(RezkaParser.hasNewEpisode(stored, 42, 2, 5, 'TVShows'), false);
+  assert.equal(RezkaParser.hasNewEpisode(stored, 42, 2, 6, 'TVShows'), true);
 });
 
 test('current title is pinned in every tab but must match a search', async () => {
@@ -826,13 +830,16 @@ test('current title is pinned in every tab but must match a search', async () =>
   }
 });
 
-test('paginated catalog outlines new episodes and known films, excluding dismissed titles', async () => {
+test('paginated catalog outlines new episodes and films with playback history, excluding dismissed titles', async () => {
   const specs = [
     { id: 1, path: 'series', info: '2 сезон, 5 серия' },
     { id: 2, path: 'series', info: '2 сезон, 4 серия' },
     { id: 3, path: 'films', info: '' },
     { id: 4, path: 'films', info: '' },
-    { id: 5, path: 'series', info: '2 сезон, 5 серия' }
+    { id: 5, path: 'series', info: '2 сезон, 5 серия' },
+    { id: 94332, path: 'films', info: '' },
+    { id: 6, path: 'films', info: '' },
+    { id: 7, path: 'films', info: '' }
   ];
   const rows = specs.map(spec => ({
     classes: {}, matches() { return false; },
@@ -844,8 +851,12 @@ test('paginated catalog outlines new episodes and known films, excluding dismiss
     classList: { toggle(name, enabled) { rows.find(row => row.classList === this).classes[name] = enabled; } }
   }));
   const stored = {
-    accountHistory: { entries: [1, 2, 5].map(id => ({ id, season: 2, episode: 4 })) },
-    'page:3': { id: 3 }, 'page:4': { id: 4 },
+    accountHistory: { entries: [...[1, 2, 5].map(id => ({ id, season: 2, episode: 4 })), { id: 6, season: 0 }] },
+    'progress:3:1:0:0': { id: 3, time: 60 },
+    'progress:4:1:0:0': { id: 4, time: 60 },
+    'progress:7:1:0:0': { id: 7, time: 0 },
+    'page:94332': { id: 94332 },
+    'library:94332': { state: 'active', entry: { id: 94332 } },
     'library:4': { state: 'uninterested' }, 'library:5': { state: 'hidden' }
   };
   runInNewContext(read('homepage.js'), {
@@ -855,7 +866,7 @@ test('paginated catalog outlines new episodes and known films, excluding dismiss
     chrome: { storage: { local: { async get() { return stored; } }, onChanged: { addListener() {} } } }
   });
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(rows.map(row => row.classes['rezka-progress-in-library']), [true, false, true, false, false]);
+  assert.deepEqual(rows.map(row => row.classes['rezka-progress-in-library']), [true, false, true, false, false, false, true, false]);
   assert.equal(rows[3].classes['rezka-progress-uninterested'], true);
 });
 

@@ -7,6 +7,11 @@ let activeTab;
 let editing;
 let libraryView = 'recent';
 let renderRevision = 0;
+let catalogSnapshot;
+let catalogFrame = 0;
+let renderedQuery = '';
+const cardAnimations = new Set();
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const editor = document.querySelector('#editor');
 const form = document.querySelector('#edit-form');
 
@@ -45,35 +50,56 @@ async function action(request, status = message) {
 
 async function render() {
   const revision = ++renderRevision;
-  [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const stored = await chrome.storage.local.get(null);
   let currentPage = null;
-  if (activeTab?.url && providerFor(activeTab.url)) {
-    const id = Number(new URL(activeTab.url).pathname.match(/^\/[^/]+\/[^/]+\/(\d+)-/)?.[1]);
+  if (tab?.url && providerFor(tab.url)) {
+    const id = Number(new URL(tab.url).pathname.match(/^\/[^/]+\/[^/]+\/(\d+)-/)?.[1]);
     if (id) {
       currentPage = { id };
-      try { currentPage = await chrome.tabs.sendMessage(activeTab.id, { type: 'rezka:page-context' }) || currentPage; } catch { /* Existing catalog still identifies the current title. */ }
+      try { currentPage = await chrome.tabs.sendMessage(tab.id, { type: 'rezka:page-context' }) || currentPage; } catch { /* Existing catalog still identifies the current title. */ }
     }
   }
+  if (revision !== renderRevision) return;
   const catalog = catalogTitles(stored, currentPage?.title ? currentPage : null);
   if (currentPage) {
     for (const entry of catalog) entry.current = entry.id === currentPage.id;
     catalog.sort((a, b) => Number(b.current) - Number(a.current));
   }
-  if (revision !== renderRevision) return;
+  activeTab = tab;
+  catalogSnapshot = { stored, currentPage, catalog, searchIndex: new Map(), cards: new Map() };
+  renderCatalog();
+}
+
+function scheduleCatalogRender() {
+  if (!catalogFrame) catalogFrame = requestAnimationFrame(renderCatalog);
+}
+
+function renderCatalog() {
+  cancelAnimationFrame(catalogFrame);
+  catalogFrame = 0;
+  if (!catalogSnapshot) return;
+  const { stored, currentPage, catalog, searchIndex, cards } = catalogSnapshot;
   const filter = libraryView;
-  const query = document.querySelector('#search').value.trim().toLocaleLowerCase();
-  const entries = catalogViewEntries(catalog, filter, query);
+  const query = searchInput.value.trim();
+  const entries = catalogViewEntries(catalog, filter, query, searchIndex);
   for (const tab of document.querySelectorAll('[data-library-view]')) tab.setAttribute('aria-pressed', String(!query && tab.dataset.libraryView === filter));
   const history = document.querySelector('#history');
-  history.replaceChildren();
+  const nextCards = new Map();
+  const rows = [];
   if (!entries.length) {
     const empty = document.createElement('p');
     empty.className = 'empty';
     empty.textContent = query ? 'Ничего не найдено.' : filter === 'recent' || filter === 'all' ? 'Начни смотреть или прочитай «Досмотреть».' : 'Здесь пока нет фильмов.';
-    history.append(empty);
+    rows.push(empty);
   }
   for (const entry of entries) {
+    const card = cards.get(entry.id);
+    if (card && card.watchedAt === entry.watchedAt) {
+      nextCards.set(entry.id, card);
+      rows.push(card.row);
+      continue;
+    }
     const details = stored[`details:${entry.id}:${entry.translator}`];
     const row = document.createElement('article');
     row.className = entry.current ? 'entry current-entry' : 'entry';
@@ -404,7 +430,57 @@ async function render() {
       row.append(star);
     }
     updateFavoriteBadge();
-    history.append(row);
+    nextCards.set(entry.id, { row, watchedAt: entry.watchedAt });
+    rows.push(row);
+  }
+  catalogSnapshot.cards = nextCards;
+  updateCatalogRows(history, rows, query !== renderedQuery && !reducedMotion.matches);
+  renderedQuery = query;
+}
+
+function updateCatalogRows(history, rows, animate) {
+  const previous = [...history.children];
+  if (previous.length === rows.length && previous.every((row, index) => row === rows[index])) return;
+
+  const nextRows = new Set(rows);
+  const previousTops = new Map();
+  if (animate) {
+    const main = history.parentElement;
+    const top = main.scrollTop;
+    const bottom = top + main.clientHeight;
+    for (const row of previous) {
+      const offset = row.offsetTop;
+      if (offset >= bottom) break;
+      if (nextRows.has(row) && offset + row.offsetHeight > top) {
+        previousTops.set(row, row.getBoundingClientRect().top);
+      }
+    }
+    for (const animation of cardAnimations) {
+      const row = animation.effect.target;
+      if (nextRows.has(row) && !previousTops.has(row)) previousTops.set(row, row.getBoundingClientRect().top);
+    }
+  }
+  for (const animation of cardAnimations) animation.cancel();
+  cardAnimations.clear();
+
+  for (const row of previous) {
+    if (!nextRows.has(row)) row.remove();
+  }
+  let next = history.firstElementChild;
+  for (const row of rows) {
+    if (row === next) next = next.nextElementSibling;
+    else history.insertBefore(row, next);
+  }
+
+  const moves = [...previousTops].map(([row, top]) => [row, top - row.getBoundingClientRect().top]);
+  for (const [row, distance] of moves) {
+    if (Math.abs(distance) < 1) continue;
+    const animation = row.animate(
+      [{ transform: `translateY(${distance}px)` }, { transform: 'none' }],
+      { duration: 180, easing: 'ease-out' }
+    );
+    cardAnimations.add(animation);
+    animation.onfinish = () => cardAnimations.delete(animation);
   }
 }
 
@@ -582,14 +658,11 @@ const searchBox = document.querySelector('.catalog-tools');
 const searchInput = document.querySelector('#search');
 const keyboardToggle = document.querySelector('#toggle-search-keyboard');
 const searchKeyboard = document.querySelector('#search-keyboard');
-const searchKeySize = document.querySelector('#search-key-size');
 const searchKeyEnter = document.querySelector('#search-key-enter');
 const searchKeyCharacters = document.querySelector('#search-key-characters');
 const searchKeyLanguage = document.querySelector('#search-key-language');
 const searchKeyNumbers = document.querySelector('#search-key-numbers');
 const searchKeyDelete = document.querySelector('#search-key-delete');
-const searchKeyboardSizeKey = 'searchKeyboardSize';
-const searchKeyboardSizes = { small: 'компактный', normal: 'обычный', wide: 'на всю ширину' };
 const searchLayouts = {
   ru: ['йцукенгшщзхъ', 'фывапролджэ', 'ячсмитьбюё'],
   en: ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'],
@@ -626,28 +699,12 @@ function setSearchKeyboardVisible(visible) {
   searchKeyboard.hidden = !visible;
   keyboardToggle.setAttribute('aria-expanded', String(visible));
 }
-function resizeSearchKeyboard(size) {
-  searchKeyboard.dataset.size = size;
-  const label = `Изменить размер клавиатуры (сейчас ${searchKeyboardSizes[size]})`;
-  searchKeySize.title = label;
-  searchKeySize.setAttribute('aria-label', label);
-}
 renderSearchKeys();
-const savedSearchKeyboardSize = localStorage.getItem(searchKeyboardSizeKey);
-resizeSearchKeyboard(Object.hasOwn(searchKeyboardSizes, savedSearchKeyboardSize) ? savedSearchKeyboardSize : 'normal');
 keyboardToggle.onmousedown = searchKeyboard.onmousedown = event => event.preventDefault();
 keyboardToggle.onclick = () => setSearchKeyboardVisible(searchKeyboard.hidden);
 searchKeyboard.onclick = event => {
   const key = event.target.closest('button');
   if (!key) return;
-  if (key === searchKeySize) {
-    const sizes = Object.keys(searchKeyboardSizes);
-    const current = sizes.indexOf(searchKeyboard.dataset.size);
-    const keyboardSize = sizes[(current + 1) % sizes.length];
-    resizeSearchKeyboard(keyboardSize);
-    localStorage.setItem(searchKeyboardSizeKey, keyboardSize);
-    return;
-  }
   if (key === searchKeyNumbers) {
     searchNumbers = !searchNumbers;
     renderSearchKeys();
@@ -687,8 +744,9 @@ function showRecentSearches() {
   for (const query of recentQueries) {
     const button = document.createElement('button');
     button.textContent = query;
+    button.title = query;
     button.onmousedown = event => event.preventDefault();
-    button.onclick = () => { searchInput.value = query; searchInput.focus(); showRecentSearches(); void render(); };
+    button.onclick = () => { searchInput.value = query; searchInput.focus(); showRecentSearches(); scheduleCatalogRender(); };
     recentSearches.append(button);
   }
 }
@@ -703,7 +761,7 @@ function toggleSearch(restoreFocus = true) {
     setSearchKeyboardVisible(false);
     rememberSearch();
     searchInput.value = '';
-    void render();
+    scheduleCatalogRender();
     if (restoreFocus) searchToggle.focus();
   }
   showRecentSearches();
@@ -712,11 +770,11 @@ searchToggle.onclick = () => toggleSearch();
 for (const tab of document.querySelectorAll('[data-library-view]')) {
   tab.onclick = () => {
     libraryView = tab.dataset.libraryView;
-    if (searchBox.inert) void render();
+    if (searchBox.inert) scheduleCatalogRender();
     else toggleSearch(false);
   };
 }
-searchInput.oninput = () => { showRecentSearches(); void render(); };
+searchInput.oninput = () => { showRecentSearches(); scheduleCatalogRender(); };
 searchInput.onkeydown = event => {
   if (event.key === 'Enter') { event.preventDefault(); rememberSearch(); }
 };

@@ -669,8 +669,22 @@ test('fuzzy title search accepts typos, abbreviations and word prefixes, ranking
   assert.equal(titleSearchScore('Солдаты', 'cjklfns'), 0);
   assert.ok(Number.isFinite(titleSearchScore('Король Талсы', 'rjhjkm nfkcs')));
   assert.equal(titleSearchScore('Friends', 'friends'), 0);
+  assert.equal(titleSearchScore('Friends', 'акшутвы'), 0);
   assert.equal(titleSearchScore('Солдаты', 'автомобиль'), Infinity);
   assert.equal(titleSearchScore('Солдаты', ''), 0);
+});
+
+test('catalog search ranks title beginnings before later words, typos and abbreviations', async () => {
+  const { catalogViewEntries, titleSearchScore } = await import('./history.mjs');
+  const titles = ['Слдат', 'История солдат', 'Солдаты и офицеры', 'Солдаты', 'Солдаты 2'].map((title, id) => ({
+    id, title, libraryState: 'active'
+  }));
+  const index = new Map();
+  assert.deepEqual(catalogViewEntries(titles, 'all', 'солдат', index).map(entry => entry.id), [3, 4, 2, 1, 0]);
+  assert.deepEqual(catalogViewEntries(titles, 'all', 'солдаты', index).map(entry => entry.id), [3, 4, 2, 1, 0]);
+  assert.ok(titleSearchScore('Солдаты', 'солдтаи') < titleSearchScore('Солдаты', 'слдты'));
+  assert.ok(titleSearchScore('Король Талсы', 'кт') < titleSearchScore('Космическая станция', 'кт'));
+  assert.ok(titleSearchScore('Король Талсы', 'кор тал') < titleSearchScore('Талантливый корреспондент', 'кор тал'));
 });
 
 test('favorite title saved from the current page remains in the catalog after leaving it', async () => {

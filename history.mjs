@@ -165,52 +165,131 @@ export function catalogTitles(stored, current = null) {
     .sort((a, b) => Number(b.current) - Number(a.current) || (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 
-function scoreTitle(title, query) {
-  const normalize = value => value.toLocaleLowerCase().replaceAll('ё', 'е').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  const text = normalize(title);
-  const search = normalize(query);
-  if (!search) return 0;
-  if (text.includes(search)) return text === search ? 0 : 1;
-  const words = text.split(' ');
-  let score = 2;
-  for (const token of search.split(' ')) {
-    if (words.some(word => word.startsWith(token))) continue;
-    const tolerance = token.length < 4 ? 0 : token.length < 6 ? 1 : 2;
-    let best = Infinity;
-    for (const word of words) {
-      let previous = Array.from({ length: word.length + 1 }, (_, i) => i);
-      for (let i = 1; i <= token.length; i++) {
-        const row = [i];
-        for (let j = 1; j <= word.length; j++) row[j] = Math.min(row[j - 1] + 1, previous[j] + 1, previous[j - 1] + Number(token[i - 1] !== word[j - 1]));
-        previous = row;
-      }
-      best = Math.min(best, previous[word.length]);
-    }
-    if (best <= tolerance) { score += best; continue; }
-    let index = 0;
-    for (const char of text.replaceAll(' ', '')) if (char === token[index]) index++;
-    if (token.length >= 3 && index === token.length) score += 5;
-    else return Infinity;
-  }
-  return score;
+function normalizeSearch(value) {
+  return value.toLocaleLowerCase().replaceAll('ё', 'е').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
-
-export function titleSearchScore(title, query) {
+function searchVariants(query) {
   const english = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`";
   const russian = 'йцукенгшщзхъфывапролджэячсмитьбюё';
-  const switched = query.toLocaleLowerCase().split('').map(char => {
-    const index = english.indexOf(char);
-    return index === -1 ? char : russian[index];
+  const switched = [...query.toLocaleLowerCase()].map(char => {
+    const latin = english.indexOf(char);
+    if (latin >= 0) return russian[latin];
+    const cyrillic = russian.indexOf(char);
+    return cyrillic >= 0 ? english[cyrillic] : char;
   }).join('');
-  return Math.min(scoreTitle(title, query), scoreTitle(title, switched));
+  const text = normalizeSearch(query);
+  if (!text) return [];
+  return [...new Set([text, normalizeSearch(switched)])].filter(Boolean).map(phrase => ({
+    phrase,
+    tokens: phrase.split(' ').map(word => ({ word, tolerance: word.length < 4 ? 0 : word.length < 6 ? 1 : 2 }))
+  }));
 }
 
-export function catalogViewEntries(catalog, view, query = '') {
-  if (query) return catalog.filter(entry => entry.libraryState !== 'trash')
-    .map(entry => ({ ...entry, searchScore: titleSearchScore(entry.title, query) }))
-    .filter(entry => Number.isFinite(entry.searchScore))
-    .sort((a, b) => a.searchScore - b.searchScore);
+function indexSearchTitle(title) {
+  const text = normalizeSearch(title);
+  const words = text.split(' ');
+  return { text, words, compact: words.join(''), initials: words.map(word => word[0]).join('') };
+}
+
+function typoDistance(token, word, limit) {
+  if (Math.abs(token.length - word.length) > limit) return Infinity;
+  let older = new Uint32Array(word.length + 1);
+  let previous = Uint32Array.from(older, (_, index) => index);
+  let row = new Uint32Array(word.length + 1);
+  for (let i = 1; i <= token.length; i++) {
+    const from = Math.max(1, i - limit);
+    const to = Math.min(word.length, i + limit);
+    row[0] = i;
+    if (from > 1) row[from - 1] = limit + 1;
+    if (to < word.length) row[to + 1] = limit + 1;
+    let best = i;
+    for (let j = from; j <= to; j++) {
+      row[j] = Math.min(row[j - 1] + 1, previous[j] + 1, previous[j - 1] + Number(token[i - 1] !== word[j - 1]));
+      if (i > 1 && j > 1 && token[i - 1] === word[j - 2] && token[i - 2] === word[j - 1]) {
+        row[j] = Math.min(row[j], older[j - 2] + 1);
+      }
+      best = Math.min(best, row[j]);
+    }
+    if (best > limit) return Infinity;
+    const spare = older;
+    older = previous;
+    previous = row;
+    row = spare;
+  }
+  return previous[word.length];
+}
+
+function scoreSearchToken(title, { word: token, tolerance }) {
+  let best = Infinity;
+  for (const word of title.words) {
+    if (word === token) return 0;
+    if (word.startsWith(token)) best = Math.min(best, 1 + (1 - token.length / word.length) / 2);
+    else if (token.length >= 3 && word.includes(token)) best = Math.min(best, 2 + word.indexOf(token) / word.length / 2);
+  }
+  if (Number.isFinite(best)) return best;
+  if (tolerance) {
+    for (const word of title.words) best = Math.min(best, typoDistance(token, word, tolerance));
+    if (best <= tolerance) return 3 + best / token.length;
+  }
+  if (token.length >= 2 && token === title.initials) return 4;
+  if (token.length < 3) return Infinity;
+  let end = -1;
+  const start = title.compact.indexOf(token[0]);
+  for (const char of token) {
+    end = title.compact.indexOf(char, end + 1);
+    if (end === -1) return Infinity;
+  }
+  return 4.5 + (end - start + 1 - token.length) / title.compact.length / 2;
+}
+
+function scoreSearchTitle(title, variants) {
+  if (!variants.length) return 0;
+  let best = Infinity;
+  for (const { phrase, tokens } of variants) {
+    if (title.text === phrase) return 0;
+    const index = title.text.indexOf(phrase);
+    if (index >= 0) {
+      const position = index === 0 ? 1 : title.text[index - 1] === ' ' ? 2 : 3;
+      const extra = title.text.length - phrase.length;
+      best = Math.min(best, position + (index + extra) / (2 * title.text.length));
+      continue;
+    }
+    if (best < 4) continue;
+    let total = 0;
+    let weakest = 0;
+    for (const token of tokens) {
+      const score = scoreSearchToken(title, token);
+      total += score;
+      weakest = Math.max(weakest, score);
+      if (!Number.isFinite(score)) break;
+    }
+    // A weak token cannot outrank a title that matches all words more closely.
+    best = Math.min(best, 4 + weakest + total / tokens.length / 16);
+  }
+  return best;
+}
+
+export function titleSearchScore(title, query) {
+  return scoreSearchTitle(indexSearchTitle(title), searchVariants(query));
+}
+
+export function catalogViewEntries(catalog, view, query = '', searchIndex = new Map()) {
+  if (query) {
+    const variants = searchVariants(query);
+    const matches = [];
+    for (const entry of catalog) {
+      if (entry.libraryState === 'trash') continue;
+      let title = searchIndex.get(entry.title);
+      if (!title) {
+        title = indexSearchTitle(entry.title);
+        searchIndex.set(entry.title, title);
+      }
+      const searchScore = scoreSearchTitle(title, variants);
+      if (Number.isFinite(searchScore)) matches.push({ ...entry, searchScore });
+    }
+    return matches.sort((a, b) => a.searchScore - b.searchScore);
+  }
   let entries = catalog.filter(entry => view === 'favorites' ? entry.favorite && entry.libraryState === 'active'
     : entry.libraryState === (view === 'all' || view === 'recent' ? 'active' : view));
   if (view === 'recent') {
@@ -223,9 +302,8 @@ export function catalogViewEntries(catalog, view, query = '') {
   }
   const current = catalog.find(entry => entry.current);
   if (current && !entries.some(entry => entry.id === current.id)) entries.unshift(current);
-  return entries.map(entry => ({ ...entry, searchScore: titleSearchScore(entry.title, query) }))
-    .filter(entry => entry.current || Number.isFinite(entry.searchScore))
-    .sort((a, b) => Number(b.current) - Number(a.current) || a.searchScore - b.searchScore);
+  return entries.map(entry => ({ ...entry, searchScore: 0 }))
+    .sort((a, b) => Number(b.current) - Number(a.current));
 }
 
 export function restoreAppBackup(backup) {

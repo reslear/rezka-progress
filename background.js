@@ -1,4 +1,4 @@
-import { origins, pendingTitles, mergeBackup, canSaveToAccount, titlePath, normalizeTitleUrls } from './history.mjs';
+import { origins, pendingTitles, mergeBackup, canSaveToAccount, titlePath, normalizeTitleUrls, isLaterEpisode } from './history.mjs';
 import { createSyncFolder } from './sync-folder.mjs';
 import { restoreFullBackup } from './backup.mjs';
 
@@ -45,9 +45,25 @@ async function handle(message, sender) {
   if (message.type === 'rezka:save-page') {
     const route = page && new URL(sender.url).pathname.match(/^\/(?:series|films)\/[^/]+\/(\d+)-/);
     if (!route || Number(route[1]) !== message.entry?.id) throw Error('Карточка доступна только со страницы произведения.');
-    const { id, title, year, posterUrl, translator, translatorName, translators, url } = message.entry;
+    const { id, title, year, posterUrl, translator, translatorName, translators, url, availableEpisodes } = message.entry;
     const entry = { id, title, year, posterUrl, translator, translatorName, translators, url: titlePath(url) };
-    await chrome.storage.local.set({ [`page:${id}`]: entry, ...(posterUrl ? { [`poster:${id}`]: posterUrl } : {}) });
+    const updates = { [`page:${id}`]: entry };
+    if (posterUrl) updates[`poster:${id}`] = posterUrl;
+    if (translator && availableEpisodes?.length) updates[`releases:${id}:${translator}`] = { episodes: availableEpisodes };
+    await chrome.storage.local.set(updates);
+    return { ok: true };
+  }
+  if (message.type === 'rezka:save-listing-releases') {
+    if (!page) throw Error('Новые серии определяются со страницы сайта.');
+    const stored = await chrome.storage.local.get(message.releases.map(({ id }) => `releases:${id}:listing`));
+    const updates = {};
+    for (const { id, season, episode } of message.releases) {
+      const key = `releases:${id}:listing`;
+      const previous = updates[key] || stored[key];
+      const release = { season, episode };
+      if (!previous || isLaterEpisode(release, previous)) updates[key] = release;
+    }
+    if (Object.keys(updates).length) await chrome.storage.local.set(updates);
     return { ok: true };
   }
   if (message.type === 'rezka:save-poster') {

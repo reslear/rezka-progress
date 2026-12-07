@@ -31,16 +31,16 @@ function menuIcon(name) {
   return icon;
 }
 
-async function action(request) {
+async function action(request, status = message) {
   try {
-    message.textContent = 'Выполняется…';
+    status.textContent = 'Выполняется…';
     const result = await chrome.runtime.sendMessage(request);
-    message.textContent = !result.ok ? result.error
+    status.textContent = !result.ok ? result.error
       : result.restored ? 'Полная копия восстановлена.'
       : result.saved !== undefined ? `Сохранено: ${result.saved}. Ошибок: ${result.failed}.${result.errors?.length ? ' ' + result.errors.join(' · ') : ''}`
       : result.imported !== undefined ? `Импортировано записей: ${result.imported}.` : 'Готово';
     await render();
-  } catch (error) { message.textContent = error.message; }
+  } catch (error) { status.textContent = error.message; }
 }
 
 async function render() {
@@ -162,7 +162,8 @@ async function render() {
     }
     const allWatched = !target && !remainingLabel(entry) && !entry.next && watchedAvailableEpisodes(entry);
     const importedWatched = entry.accountOnly && entry.imported && entry.season && !entry.next && !remainingLabel(entry);
-    if (!allWatched && entry.duration > 0 && Number.isFinite(entry.time)) {
+    const watchedStatus = entry.listingRelease ? '' : allWatched ? '✓ Все серии просмотрены' : importedWatched ? '✓ Просмотрено' : '';
+    if (!allWatched && !target?.episode && entry.duration > 0 && Number.isFinite(entry.time)) {
       const progress = document.createElement('progress');
       progress.max = entry.duration;
       progress.value = entry.time;
@@ -172,13 +173,13 @@ async function render() {
       minutes.textContent = `${playbackClock(entry.time)} из ${Math.ceil(entry.duration / 60)} мин`;
       progressLine.append(progress, minutes);
     }
-    const continuation = target?.episode ? `Смотреть дальше ${target.episode} серию${target.season !== entry.season ? ` · ${target.season} сезон` : ''}`
-      : target?.time ? `Продолжить с ${playbackClock(target.time)}` : remainingLabel(entry) || entry.next
-        || (allWatched ? '✓ Все серии просмотрены' : importedWatched ? '✓ Просмотрено' : entry.accountOnly && entry.imported ? 'Продолжить просмотр' : '');
+    const continuation = target?.episode ? `смотреть ${target.episode} серию`
+      : target?.time ? `Продолжить с ${playbackClock(target.time)}` : remainingLabel(entry) || entry.next || watchedStatus
+        || (entry.accountOnly && entry.imported ? 'Продолжить просмотр' : '');
     if (continuation) {
       const hint = document.createElement('div');
-      hint.className = allWatched || importedWatched ? 'watched-status' : 'continuation';
-      hint.title = continuation;
+      hint.className = continuation === watchedStatus ? 'watched-status' : 'continuation';
+      hint.title = target?.episode ? `${continuation} · ${target.season} сезон` : continuation;
       if (entry.nextUrl && !entry.translator && !resolveImport) {
         const target = new URL(titleUrl(entry.nextUrl, stored, activeTab?.url));
         if (providers.hdrezka.origins.includes(target.origin)) {
@@ -190,12 +191,31 @@ async function render() {
           };
         }
       }
-      hint.textContent = continuation;
+      if (target?.episode) {
+        hint.classList.add('with-new');
+        const badge = document.createElement('span');
+        badge.className = 'new';
+        badge.textContent = 'NEW';
+        const label = document.createElement('span');
+        label.textContent = continuation;
+        hint.append(badge, ' ', label);
+      } else {
+        hint.textContent = continuation;
+      }
       progressLine.append(hint);
     }
     if (progressLine.childElementCount) link.append(progressLine);
     const nextSeason = nextAvailableSeason(entry);
-    if (nextSeason && target?.season !== nextSeason) {
+    if (entry.listingRelease && !target?.episode) {
+      const { season, episode } = entry.listingRelease;
+      const releaseHint = document.createElement('div');
+      releaseHint.className = 'next-season';
+      const badge = document.createElement('span');
+      badge.className = 'new';
+      badge.textContent = 'NEW';
+      releaseHint.append(badge, ` Вышла новая серия · ${season} сезон, ${episode} серия`);
+      link.append(releaseHint);
+    } else if (nextSeason && target?.season !== nextSeason) {
       const seasonHint = document.createElement('div');
       seasonHint.className = 'next-season';
       seasonHint.textContent = `Доступен ${nextSeason} сезон`;
@@ -405,7 +425,7 @@ document.querySelector('#backup').onchange = async event => {
   event.target.value = '';
 };
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && Object.keys(changes).some(key => ['progress:', 'details:', 'library:', 'accountHistory', 'poster:', 'page:', 'provider:'].some(prefix => key.startsWith(prefix)))) void render();
+  if (area === 'local' && Object.keys(changes).some(key => ['progress:', 'details:', 'library:', 'accountHistory', 'poster:', 'page:', 'provider:', 'releases:'].some(prefix => key.startsWith(prefix)))) void render();
 });
 void chrome.runtime.sendMessage({ type: 'rezka:normalize-urls' }).then(() => render());
 
@@ -444,13 +464,21 @@ document.querySelector('#read-account').onclick = async () => {
   finally { button.disabled = false; }
 };
 
-for (const tab of document.querySelectorAll('[data-library-view]')) tab.onclick = () => { libraryView = tab.dataset.libraryView; void render(); };
-document.querySelector('#search').oninput = () => { showRecentSearches(); void render(); };
-
 const settings = document.querySelector('#settings');
 const versionLabel = document.querySelector('#extension-version');
 versionLabel.textContent = `v${chrome.runtime.getManifest().version}`;
 const shortDate = date => date.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const syncDate = (timestamp, showToday = false) => {
+  const date = new Date(timestamp);
+  const now = new Date();
+  const time = date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  if (date.toDateString() === now.toDateString()) return showToday ? `Сегодня, ${time}` : time;
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (date.toDateString() === yesterday.toDateString()) return `Вчера, ${time}`;
+  const day = date.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', ...(date.getFullYear() !== now.getFullYear() && { year: '2-digit' }) });
+  return `${day}, ${time}`;
+};
 fetch(chrome.runtime.getURL('build-info.json')).then(response => response.json()).then(({ commitDate, updatedAt, version, local }) => {
   if (local && version !== chrome.runtime.getManifest().version) {
     document.querySelector('#extension-date').textContent = '· обновите расширение';
@@ -480,7 +508,9 @@ function renderSyncFolder() {
   syncCard.dataset.state = state;
   syncStatus.textContent = syncBusy ? 'Обновление…' : issue ? syncFolderIssues[issue][0]
     : backupIssue ? 'Проверь копию' : !enabled ? folder ? 'На паузе' : 'Выключена' : ready ? 'Включена' : 'Ожидает записи';
-  const date = lastWrittenAt ? shortDate(new Date(lastWrittenAt)) : '';
+  const latest = Math.max(lastWrittenAt || 0, backupWrittenAt || 0);
+  if (latest) syncStatus.textContent += ` (${syncDate(latest)})`;
+  syncStatus.title = latest ? 'Последняя успешная запись списка или автокопии' : '';
   syncDetail.textContent = issue ? syncFolderIssues[issue][1] : backupIssue ? folderBackupIssues[backupIssue] : !enabled && !folder
     ? 'Сохраняет историю и короткий список для iPhone в выбранную папку.' : '';
   syncDetail.hidden = !syncDetail.textContent;
@@ -491,8 +521,12 @@ function renderSyncFolder() {
     : { choose: 'Включить', authorize: 'Разрешить доступ', retry: 'Повторить', enable: 'Возобновить' }[action];
   syncPrimary.onclick = () => { void changeSyncFolder(action); };
   syncPrimary.hidden = enabled && !!folder && !issue && !backupIssue;
-  syncInfo.textContent = [folder, date && `Последняя запись ${date}`].filter(Boolean).join('\n');
-  syncInfo.hidden = !syncInfo.textContent;
+  for (const [id, writtenAt] of [['list', lastWrittenAt], ['backup', backupWrittenAt]]) {
+    const record = document.querySelector(`#sync-folder-${id}-record`);
+    record.hidden = !writtenAt;
+    record.querySelector('strong').textContent = writtenAt ? syncDate(writtenAt, true) : '';
+  }
+  syncInfo.hidden = !latest;
   syncChoose.hidden = choose;
   syncReset.hidden = !folder && !enabled && issue !== 'reset';
   syncMore.hidden = syncReset.hidden;
@@ -546,8 +580,99 @@ document.querySelector('#close-settings').onclick = () => settings.close();
 const searchToggle = document.querySelector('#toggle-search');
 const searchBox = document.querySelector('.catalog-tools');
 const searchInput = document.querySelector('#search');
+const keyboardToggle = document.querySelector('#toggle-search-keyboard');
+const searchKeyboard = document.querySelector('#search-keyboard');
+const searchKeySize = document.querySelector('#search-key-size');
+const searchKeyEnter = document.querySelector('#search-key-enter');
+const searchKeyCharacters = document.querySelector('#search-key-characters');
+const searchKeyLanguage = document.querySelector('#search-key-language');
+const searchKeyNumbers = document.querySelector('#search-key-numbers');
+const searchKeyDelete = document.querySelector('#search-key-delete');
+const searchKeyboardSizeKey = 'searchKeyboardSize';
+const searchKeyboardSizes = { small: 'компактный', normal: 'обычный', wide: 'на всю ширину' };
+const searchLayouts = {
+  ru: ['йцукенгшщзхъ', 'фывапролджэ', 'ячсмитьбюё'],
+  en: ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'],
+  numbers: ['1234567890', '-/:;()&@', '.,?!\'"']
+};
+let searchLanguage = 'ru';
+let searchNumbers = false;
 const recentSearches = document.querySelector('#recent-searches');
 let recentQueries = JSON.parse(localStorage.getItem('recentSearches') || '[]');
+function renderSearchKeys() {
+  const layout = searchNumbers ? 'numbers' : searchLanguage;
+  const rows = searchLayouts[layout].map(characters => {
+    const row = document.createElement('div');
+    row.className = 'search-key-row';
+    for (const character of characters) {
+      const key = document.createElement('button');
+      key.type = 'button';
+      key.value = character;
+      key.textContent = character;
+      row.append(key);
+    }
+    return row;
+  });
+  rows.at(-1).append(searchKeyDelete);
+  searchKeyCharacters.replaceChildren(...rows);
+  searchKeyboard.dataset.layout = layout;
+  const russian = searchLanguage === 'ru';
+  searchKeyLanguage.textContent = russian ? 'EN' : 'РУ';
+  searchKeyLanguage.setAttribute('aria-label', russian ? 'Английская раскладка' : 'Русская раскладка');
+  searchKeyNumbers.textContent = searchNumbers ? (russian ? 'АБВ' : 'ABC') : '123';
+  searchKeyNumbers.setAttribute('aria-label', searchNumbers ? 'Буквы' : 'Цифры и символы');
+}
+function setSearchKeyboardVisible(visible) {
+  searchKeyboard.hidden = !visible;
+  keyboardToggle.setAttribute('aria-expanded', String(visible));
+}
+function resizeSearchKeyboard(size) {
+  searchKeyboard.dataset.size = size;
+  const label = `Изменить размер клавиатуры (сейчас ${searchKeyboardSizes[size]})`;
+  searchKeySize.title = label;
+  searchKeySize.setAttribute('aria-label', label);
+}
+renderSearchKeys();
+const savedSearchKeyboardSize = localStorage.getItem(searchKeyboardSizeKey);
+resizeSearchKeyboard(Object.hasOwn(searchKeyboardSizes, savedSearchKeyboardSize) ? savedSearchKeyboardSize : 'normal');
+keyboardToggle.onmousedown = searchKeyboard.onmousedown = event => event.preventDefault();
+keyboardToggle.onclick = () => setSearchKeyboardVisible(searchKeyboard.hidden);
+searchKeyboard.onclick = event => {
+  const key = event.target.closest('button');
+  if (!key) return;
+  if (key === searchKeySize) {
+    const sizes = Object.keys(searchKeyboardSizes);
+    const current = sizes.indexOf(searchKeyboard.dataset.size);
+    const keyboardSize = sizes[(current + 1) % sizes.length];
+    resizeSearchKeyboard(keyboardSize);
+    localStorage.setItem(searchKeyboardSizeKey, keyboardSize);
+    return;
+  }
+  if (key === searchKeyNumbers) {
+    searchNumbers = !searchNumbers;
+    renderSearchKeys();
+    return;
+  }
+  if (key === searchKeyLanguage) {
+    searchLanguage = searchLanguage === 'ru' ? 'en' : 'ru';
+    searchNumbers = false;
+    renderSearchKeys();
+    return;
+  }
+  searchInput.focus();
+  if (key === searchKeyEnter) {
+    rememberSearch();
+    setSearchKeyboardVisible(false);
+    return;
+  }
+  const { selectionStart, selectionEnd, value } = searchInput;
+  const start = key.value || selectionStart !== selectionEnd
+    ? selectionStart
+    : value.slice(0, selectionStart).replace(/.$/u, '').length;
+  if (!key.value && start === selectionEnd) return;
+  searchInput.setRangeText(key.value, start, selectionEnd, 'end');
+  searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+};
 function rememberSearch() {
   const query = searchInput.value.trim();
   if (!query) return;
@@ -570,24 +695,42 @@ function showRecentSearches() {
 function toggleSearch(restoreFocus = true) {
   const open = searchBox.inert;
   searchBox.inert = !open;
-  document.querySelector('.catalog-categories').inert = open;
-  document.querySelector('.catalog-tabs').classList.toggle('search-open', open);
   searchToggle.setAttribute('aria-expanded', String(open));
-  if (!open) { rememberSearch(); searchInput.value = ''; void render(); if (restoreFocus) searchToggle.focus(); }
-  else searchInput.focus();
+  searchToggle.title = open ? 'Закрыть поиск' : 'Поиск';
+  searchToggle.setAttribute('aria-label', searchToggle.title);
+  if (open) searchInput.focus();
+  else {
+    setSearchKeyboardVisible(false);
+    rememberSearch();
+    searchInput.value = '';
+    void render();
+    if (restoreFocus) searchToggle.focus();
+  }
   showRecentSearches();
 }
 searchToggle.onclick = () => toggleSearch();
+for (const tab of document.querySelectorAll('[data-library-view]')) {
+  tab.onclick = () => {
+    libraryView = tab.dataset.libraryView;
+    if (searchBox.inert) void render();
+    else toggleSearch(false);
+  };
+}
+searchInput.oninput = () => { showRecentSearches(); void render(); };
 searchInput.onkeydown = event => {
-  if (event.key === 'Escape') { event.preventDefault(); toggleSearch(); }
   if (event.key === 'Enter') { event.preventDefault(); rememberSearch(); }
 };
-searchInput.onblur = event => {
-  if (event.relatedTarget === searchToggle || recentSearches.contains(event.relatedTarget)) return;
-  if (!searchInput.value.trim() && !searchBox.inert) {
-    toggleSearch(false);
-  } else rememberSearch();
-};
+for (const area of [searchBox, searchKeyboard, recentSearches]) {
+  area.onkeydown = event => {
+    if (event.key === 'Escape') { event.preventDefault(); toggleSearch(); }
+  };
+  area.onfocusout = event => {
+    const next = event.relatedTarget;
+    if (searchBox.inert || next === searchToggle || searchBox.contains(next) || searchKeyboard.contains(next) || recentSearches.contains(next)) return;
+    if (searchInput.value.trim()) rememberSearch();
+    else toggleSearch(false);
+  };
+}
 
 
 document.querySelector('#delete-account-history').onclick = () => { void action({ type: 'rezka:delete-account-history' }); };
@@ -643,6 +786,7 @@ for (const [providerId, provider] of Object.entries(providers)) {
 
 
 const trashDialog = document.querySelector('#trash');
+const trashMessage = document.querySelector('#trash-message');
 async function renderTrash() {
   const stored = await chrome.storage.local.get(null);
   const entries = catalogTitles(stored).filter(entry => entry.libraryState === 'trash');
@@ -659,11 +803,16 @@ async function renderTrash() {
   }
   document.querySelector('#restore-trash').disabled = !entries.length;
 }
-document.querySelector('#open-trash').onclick = async () => { await renderTrash(); trashDialog.showModal(); };
+document.querySelector('#open-trash').onclick = async () => {
+  trashMessage.textContent = '';
+  await renderTrash();
+  trashDialog.showModal();
+};
 document.querySelector('#close-trash').onclick = () => trashDialog.close();
 document.querySelector('#restore-trash').onclick = async () => {
   const ids = Array.from(document.querySelectorAll('#trash-list input:checked')).map(input => Number(input.value));
   if (!ids.length) return;
-  await action({ type: 'rezka:restore-trash', ids });
+  message.textContent = '';
+  await action({ type: 'rezka:restore-trash', ids }, trashMessage);
   await renderTrash();
 };

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { origins, latestTitles, pendingTitles, mergeBackup, viewDate, remainingLabel, nextAvailableSeason, canSaveToAccount, restoreAppBackup, titlePath, normalizeTitleUrls, playbackTarget, playbackClock, watchedAvailableEpisodes } from './history.mjs';
+import { origins, latestTitles, pendingTitles, mergeBackup, viewDate, remainingLabel, nextAvailableSeason, canSaveToAccount, restoreAppBackup, titlePath, normalizeTitleUrls, playbackTarget, playbackClock, watchedAvailableEpisodes, isLaterEpisode } from './history.mjs';
 import { continueList, createSyncFolder } from './sync-folder.mjs';
 import { folderIn } from './sync-folder-files.mjs';
 import { packBackup, restoreFullBackup, unpackBackup } from './backup.mjs';
@@ -114,7 +114,7 @@ function app(origin = 'https://hdrezka-home.tv') {
     }
   };
   runInNewContext(read('background.js').replace(/^import[^\n]+\n/gm, ''), {
-    chrome, URL, Date, origins, latestTitles, pendingTitles, mergeBackup, canSaveToAccount, restoreFullBackup, structuredClone, titlePath, normalizeTitleUrls, createSyncFolder
+    chrome, URL, Date, origins, latestTitles, pendingTitles, mergeBackup, canSaveToAccount, restoreFullBackup, structuredClone, titlePath, normalizeTitleUrls, isLaterEpisode, createSyncFolder
   });
   const popup = { id: 'extension', url: chrome.runtime.getURL('popup.html') };
   const setup = { id: 'extension', url: chrome.runtime.getURL('sync-folder-setup.html') + '?mode=authorize' };
@@ -456,7 +456,7 @@ test('continue list uses calendar dates and correct remaining episode wording', 
 
 test('content ignores ads and tracks hash-switched active episode, date and episode count', async () => {
   const messages = [], posters = [];
-  let observer;
+  let observer, episodeCount = 82;
   const active = { dataset: { season_id: '15', episode_id: '39' } };
   const video = { currentTime: 120, duration: 2880, readyState: 4, paused: false, seeking: false, ended: false, handlers: {}, addEventListener(name, fn) { this.handlers[name] = fn; } };
   const advert = { handlers: {} };
@@ -476,7 +476,7 @@ test('content ignores ads and tracks hash-switched active episode, date and epis
     },
     querySelectorAll(selector) {
       if (selector.includes('infotable')) return [{ textContent: 'Дата выхода: 23 августа 2004 года' }];
-      if (selector.includes('simple-episodes')) return Array.from({ length: 83 }, (_, i) => ({ dataset: { season_id: '15', episode_id: String(i + 1) } }));
+      if (selector.includes('simple-episodes')) return Array.from({ length: episodeCount }, (_, i) => ({ dataset: { season_id: '15', episode_id: String(i + 1) } }));
       return selector.includes('controlslist') ? [video] : [video, advert];
     }
   };
@@ -489,6 +489,12 @@ test('content ignores ads and tracks hash-switched active episode, date and epis
     }
   });
   assert.equal(posters.length, 1, 'poster is sent before playing');
+  assert.equal(posters[0].entry.availableEpisodes.at(-1), '15:82');
+  episodeCount++;
+  observer();
+  observer();
+  assert.equal(posters.length, 2, 'a changed episode list is saved once without playback or navigation');
+  assert.equal(posters[1].entry.availableEpisodes.at(-1), '15:83');
   assert.equal(messages.length, 0);
   video.handlers.playing(); video.handlers.timeupdate(); await new Promise(setImmediate);
   assert.equal(Object.keys(advert.handlers).length, 0);
@@ -771,6 +777,29 @@ test('page metadata creates a local catalog title before playback without enteri
   assert.equal(catalogViewEntries(titles, 'recent').length, 0);
 });
 
+test('opening a series updates the next episode without changing saved playback or mixing voices', async () => {
+  const { catalogTitles } = await import('./history.mjs');
+  const state = app();
+  const watched = entry({ key: 'progress:14068:110:1:3', season: 1, episode: 3, url: `${state.page.url}#t:110-s:1-e:3`, completed: true, availableEpisodes: ['1:1', '1:2', '1:3'] });
+  await state.progress(watched);
+  const savedProgress = structuredClone(state.local[watched.key]);
+  const page = { id: watched.id, title: watched.title, url: watched.url, translator: 110, availableEpisodes: [...watched.availableEpisodes, '1:4'] };
+  const [before] = catalogTitles(state.local);
+  assert.equal(watchedAvailableEpisodes(before), true);
+  assert.deepEqual(playbackTarget(catalogTitles(state.local, page)[0]), { season: 1, episode: 4 });
+
+  const savePage = entry => state.send({ type: 'rezka:save-page', entry }, state.page);
+  assert.equal((await savePage(page)).ok, true);
+  await savePage({ ...page, availableEpisodes: [] });
+  await savePage({ ...page, translator: 232, availableEpisodes: ['1:3', '1:5'] });
+  const [after] = catalogTitles(state.local);
+  assert.equal(after.episode, 3);
+  assert.equal(after.remainingEpisodes, 1);
+  assert.equal(watchedAvailableEpisodes(after), false);
+  assert.deepEqual(playbackTarget(after), { season: 1, episode: 4 });
+  assert.deepEqual(state.local[watched.key], savedProgress);
+});
+
 test('deleting the account snapshot preserves local pages, progress, posters and favorites', async () => {
   const state = app();
   await state.progress(entry({ posterUrl: 'https://static.hdrezka.ac/poster.jpg' }));
@@ -1030,6 +1059,7 @@ test('mirror detection preserves explicit preference and URL migration covers st
 });
 
 test('homepage updates highlight new episodes and react to removal and restored backups', async () => {
+  const reports = [];
   const rows = [14068, 42, 99, 77, 79994, 79994, 79994].map((id, index) => ({
     marked: false,
     muted: false,
@@ -1058,13 +1088,16 @@ test('homepage updates highlight new episodes and react to removal and restored 
       querySelectorAll(selector) { assert.equal(selector, '.b-seriesupdate__block_list_item, .b-content__inline_item'); return rows; }
     },
     MutationObserver: class { constructor(fn) { mutated = fn; } observe() {} },
-    chrome: { storage: {
+    chrome: { runtime: { async sendMessage(message) { reports.push(structuredClone(message)); return { ok: true }; } }, storage: {
       local: { async get() { return stored; } },
       onChanged: { addListener(fn) { changed = fn; } }
     } }
   });
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(rows.map(row => row.marked), [true, true, false, false, false, true, false]);
+  assert.deepEqual(reports[0].releases, [{ id: 14068, season: 1, episode: 3 }, { id: 42, season: 1, episode: 3 }, { id: 79994, season: 2, episode: 6 }]);
+  mutated();
+  assert.equal(reports.length, 1);
   changed({ 'progress:14068:1:1:1': {}, 'library:99': { newValue: { state: 'active', entry: { id: 99 } } } }, 'local');
   assert.deepEqual(rows.map(row => row.marked), [false, true, true, false, false, true, false]);
   changed({ 'page:77': { newValue: { id: 77 } } }, 'sync');
@@ -1117,6 +1150,8 @@ test('current title is pinned in every tab but must match a search', async () =>
 });
 
 test('paginated catalog outlines new episodes and films with playback history, excluding dismissed titles', async () => {
+  const { catalogTitles } = await import('./history.mjs');
+  const state = app();
   const specs = [
     { id: 1, path: 'series', info: '2 сезон, 5 серия' },
     { id: 2, path: 'series', info: '2 сезон, 4 серия' },
@@ -1137,7 +1172,7 @@ test('paginated catalog outlines new episodes and films with playback history, e
     classList: { toggle(name, enabled) { rows.find(row => row.classList === this).classes[name] = enabled; } }
   }));
   const stored = {
-    accountHistory: { entries: [...[1, 2, 5].map(id => ({ id, season: 2, episode: 4 })), { id: 6, season: 0 }] },
+    accountHistory: { entries: [...[1, 2, 5].map(id => ({ id, url: `/series/drama/${id}-title.html`, season: 2, episode: 4 })), { id: 6, url: '/films/drama/6-title.html', season: 0 }] },
     'progress:3:1:0:0': { id: 3, time: 60 },
     'progress:4:1:0:0': { id: 4, time: 60 },
     'progress:7:1:0:0': { id: 7, time: 0 },
@@ -1145,15 +1180,28 @@ test('paginated catalog outlines new episodes and films with playback history, e
     'library:94332': { state: 'active', entry: { id: 94332 } },
     'library:4': { state: 'uninterested' }, 'library:5': { state: 'hidden' }
   };
+  state.local.accountHistory = stored.accountHistory;
+  const page = { ...state.page, url: 'https://hdrezka-home.tv/page/2/' };
+  let report;
   runInNewContext(read('homepage.js'), {
     URL, RezkaParser, location: { pathname: '/page/2/', origin: 'https://hdrezka-home.tv' },
     document: { head: { append() {} }, body: {}, createElement() { return {}; }, querySelectorAll() { return rows; } },
     MutationObserver: class { observe() {} },
-    chrome: { storage: { local: { async get() { return stored; } }, onChanged: { addListener() {} } } }
+    chrome: { runtime: { sendMessage(message) { return report = state.send(message, page); } }, storage: { local: { async get() { return stored; } }, onChanged: { addListener() {} } } }
   });
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(rows.map(row => row.classes['rezka-progress-in-library']), [true, false, true, false, false, false, true, false]);
   assert.equal(rows[3].classes['rezka-progress-uninterested'], true);
+  assert.equal((await report).ok, true);
+  assert.deepEqual(state.local['releases:1:listing'], { season: 2, episode: 5 });
+  assert.equal(state.local['releases:5:listing'], undefined);
+  await state.send({ type: 'rezka:save-listing-releases', releases: [{ id: 1, season: 2, episode: 4 }] }, page);
+  const [discovered] = catalogTitles(state.local);
+  assert.deepEqual(discovered.listingRelease, { season: 2, episode: 5 });
+  assert.equal(playbackTarget(discovered), null);
+  await state.progress(entry({ key: 'progress:1:232:2:5', id: 1, translator: 232, season: 2, episode: 5, url: '/series/drama/1-title.html#t:232-s:2-e:5' }));
+  assert.equal(catalogTitles(state.local).find(entry => entry.id === 1).listingRelease, undefined);
+  assert.equal(state.requests.length, 0);
 });
 
 

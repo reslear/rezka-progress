@@ -12,6 +12,7 @@
   document.head.append(style);
 
   let stored = {};
+  const reported = new Map();
 
   function addMenu(row, link, id) {
     const library = stored[`library:${id}`] || {};
@@ -56,6 +57,7 @@
 
   function highlight() {
     const watched = new Set((stored.accountHistory?.entries || []).map(entry => entry.id));
+    const releases = [];
     for (const [key, entry] of Object.entries(stored)) {
       if (key.startsWith('progress:') && entry.time > 0) watched.add(entry.id);
     }
@@ -72,10 +74,22 @@
       const episode = Number(timeline ? release.match(/^\s*(\d+)\s+сери/)?.[1] : info.match(/(\d+)\s+сери/)?.[1]);
       const voice = timeline && (row.querySelector('.cell-2 i')?.textContent || release.match(/(\(.+\))\s*$/)?.[1])?.trim().replace(/^\((.*)\)$/, '$1').trim();
       const isFilm = !timeline && path.startsWith('/films/');
-      row.classList.toggle('rezka-progress-in-library', state === 'active' && (isFilm ? watched.has(id) : RezkaParser.hasNewEpisode(stored, id, season, episode, voice)));
+      const newEpisode = !isFilm && state === 'active' && RezkaParser.hasNewEpisode(stored, id, season, episode, voice);
+      row.classList.toggle('rezka-progress-in-library', state === 'active' && (isFilm ? watched.has(id) : newEpisode));
       row.classList.toggle('rezka-progress-uninterested', stored[`library:${id}`]?.state === 'uninterested');
       if (timeline && id) addMenu(row, link, id);
+      if (newEpisode) {
+        const previous = reported.get(id) || stored[`releases:${id}:listing`];
+        if (!previous || season > previous.season || season === previous.season && episode > previous.episode) {
+          const release = { id, season, episode };
+          reported.set(id, release);
+          releases.push(release);
+        }
+      }
     }
+    if (releases.length) void chrome.runtime.sendMessage({ type: 'rezka:save-listing-releases', releases }).catch(() => {
+      for (const release of releases) if (reported.get(release.id) === release) reported.delete(release.id);
+    });
   }
 
   chrome.storage.onChanged.addListener((changes, area) => {

@@ -79,6 +79,10 @@ export function nextAvailableSeason(entry) {
   return seasons.length ? Math.min(...seasons) : null;
 }
 
+export function isLaterEpisode(episode, previous) {
+  return episode.season > previous.season || episode.season === previous.season && episode.episode > previous.episode;
+}
+
 export function playbackTarget(entry) {
   if (entry.accountOnly || !Number.isFinite(entry.time) || !(entry.duration > 0)) return null;
   const finished = entry.completed || entry.time >= entry.duration * 0.95;
@@ -125,12 +129,14 @@ export function catalogTitles(stored, current = null) {
   for (const [key, value] of Object.entries(stored)) {
     if (key.startsWith('library:') && value.entry && !catalog.has(value.entry.id)) catalog.set(value.entry.id, { ...value.entry, accountOnly: true, localPage: true });
   }
-  const local = latestTitles(Object.entries(stored).filter(([key]) => key.startsWith('progress:')).map(([, entry]) => entry));
+  const progress = Object.entries(stored).filter(([key]) => key.startsWith('progress:')).map(([, entry]) => entry);
+  const local = latestTitles(progress);
   for (const entry of local) {
     const account = catalog.get(entry.id);
     const sameVoice = !entry.translatorName || !account?.translatorName || entry.translatorName === account.translatorName;
     const sameEpisode = sameVoice && account?.season === entry.season && account?.episode === entry.episode;
-    const episodes = entry.availableEpisodes;
+    const liveEpisodes = current?.id === entry.id && current.translator === entry.translator ? current.availableEpisodes : null;
+    const episodes = liveEpisodes?.length ? liveEpisodes : stored[`releases:${entry.id}:${entry.translator}`]?.episodes || entry.availableEpisodes;
     const remaining = episodes?.length ? episodes.filter(key => {
       const [season, episode] = key.split(':').map(Number);
       return season === entry.season && episode > entry.episode;
@@ -142,6 +148,7 @@ export function catalogTitles(stored, current = null) {
       year: entry.year || account?.year,
       projectCompleted: entry.projectCompleted ?? account?.projectCompleted,
       translatorName: entry.translatorName || account?.translatorName,
+      availableEpisodes: episodes,
       remainingEpisodes: remaining,
       next: sameEpisode ? account.next : null,
       nextUrl: sameEpisode ? account.nextUrl : null,
@@ -149,7 +156,12 @@ export function catalogTitles(stored, current = null) {
     });
   }
   if (current && !catalog.has(current.id)) catalog.set(current.id, { ...current, accountOnly: true, localPage: true });
-  return [...catalog.values()].map(entry => ({ ...entry, posterUrl: stored[`poster:${entry.id}`] || entry.posterUrl || (current?.id === entry.id ? current.posterUrl : null), provider: providerFor(entry.url), libraryState: stored[`library:${entry.id}`]?.state || 'active', favorite: stored[`library:${entry.id}`]?.favorite === true, current: entry.id === current?.id }))
+  const listingReleases = new Map([...catalog.keys()].map(id => [id, stored[`releases:${id}:listing`]]));
+  for (const viewed of [...progress, ...(stored.accountHistory?.entries || [])]) {
+    const release = listingReleases.get(viewed.id);
+    if (release && viewed.season && Number.isInteger(viewed.episode) && !isLaterEpisode(release, viewed)) listingReleases.delete(viewed.id);
+  }
+  return [...catalog.values()].map(entry => ({ ...entry, listingRelease: listingReleases.get(entry.id), posterUrl: stored[`poster:${entry.id}`] || entry.posterUrl || (current?.id === entry.id ? current.posterUrl : null), provider: providerFor(entry.url), libraryState: stored[`library:${entry.id}`]?.state || 'active', favorite: stored[`library:${entry.id}`]?.favorite === true, current: entry.id === current?.id }))
     .sort((a, b) => Number(b.current) - Number(a.current) || (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 

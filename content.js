@@ -40,6 +40,13 @@
       || document.querySelector('meta[property="og:image"]')?.content || null;
   }
 
+  function selectedTranslator() {
+    return Number(document.querySelector('.b-translator__item.active')?.dataset.translator_id
+      || location.hash.match(/t:(\d+)-s:/)?.[1]
+      || location.pathname.match(/\/(\d+)-[^/]+\/\d+-season/)?.[1]
+      || initial?.[2]) || null;
+  }
+
   function pageMetadata() {
     const voice = document.querySelector('.b-translator__item.active');
     const pageUrl = new URL(location.href);
@@ -53,7 +60,8 @@
       year: info.match(/\b(?:19|20)\d{2}(?:\s*[-–]\s*(?:19|20)\d{2})?\b/)?.[0] || null,
       posterUrl: posterUrl(),
       translatorName: voice?.textContent.trim() || null,
-      translator: Number(voice?.dataset.translator_id || initial?.[2]) || null,
+      translator: selectedTranslator(),
+      availableEpisodes: route[1] === 'series' ? RezkaParser.episodes(document) : [],
       translators: Array.from(document.querySelectorAll('.b-translator__item'))
         .filter(item => item.dataset?.translator_id)
         .map(item => ({ id: Number(item.dataset.translator_id), name: item.textContent.trim() })),
@@ -63,7 +71,7 @@
 
   async function savePage() {
     const entry = pageMetadata();
-    const signature = [entry.title, entry.year, entry.posterUrl, entry.translator, entry.translatorName, entry.url, ...entry.translators.map(voice => `${voice.id}:${voice.name}`)].join('|');
+    const signature = [entry.title, entry.year, entry.posterUrl, entry.translator, entry.translatorName, entry.url, ...entry.availableEpisodes, ...entry.translators.map(voice => `${voice.id}:${voice.name}`)].join('|');
     if (signature === savedPage) return;
     savedPage = signature;
     try {
@@ -76,10 +84,7 @@
 
   function context() {
     const episode = document.querySelector('#simple-episodes-tabs .b-simple_episode__item.active');
-    const translator = Number(document.querySelector('.b-translator__item.active')?.dataset.translator_id
-      || location.hash.match(/t:(\d+)-s:/)?.[1]
-      || location.pathname.match(/\/(\d+)-[^/]+\/\d+-season/)?.[1]
-      || initial?.[2]);
+    const translator = selectedTranslator();
     if (!translator || (route[1] === 'series' && !episode)) return null;
     const id = Number(route[2]);
     const season = route[1] === 'series' ? Number(episode.dataset.season_id) : 0;
@@ -90,7 +95,8 @@
       url.pathname = `${location.pathname.split('/').slice(0, 4).join('/').replace(/\.html$/, '')}.html`;
       url.hash = `t:${translator}-s:${season}-e:${number}`;
     }
-    const episodeNumbers = RezkaParser.episodes(document).map(key => key.split(':').map(Number)).filter(([s]) => s === season).map(([, e]) => e);
+    const availableEpisodes = route[1] === 'series' ? RezkaParser.episodes(document) : [];
+    const episodeNumbers = availableEpisodes.map(key => key.split(':').map(Number)).filter(([s]) => s === season).map(([, e]) => e);
     const info = Array.from(document.querySelectorAll('.b-post__info tr, .b-post__infotable tr'))
       .find(row => /Дата выхода|Год выхода/i.test(row.textContent))?.textContent || '';
     const projectStatus = document.querySelector('.b-post__status')?.textContent || '';
@@ -98,7 +104,7 @@
       posterUrl: posterUrl(),
       year: info.match(/\b(?:19|20)\d{2}(?:\s*[-–]\s*(?:19|20)\d{2})?\b/)?.[0] || null,
       projectCompleted: /(?:не заверш|продолжа|выходит)/i.test(projectStatus) ? false : /заверш[её]н/i.test(projectStatus) ? true : null,
-      availableEpisodes: RezkaParser.episodes(document),
+      availableEpisodes,
       seasonEpisodeCount: episodeNumbers.length || null,
       remainingEpisodes: episodeNumbers.length ? episodeNumbers.filter(value => value > number).length : null,
       key: `progress:${id}:${translator}:${season}:${number}`,

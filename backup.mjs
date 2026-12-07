@@ -28,13 +28,13 @@ export function compactBackupState(state) {
   const compact = normalizeTitleUrls(state);
   delete compact.syncFolder;
   for (const key of Object.keys(compact)) {
-    // Cache of the removed automatic release checker.
+    // Episode availability can be read again from the site.
     if (key.startsWith('releases:')) delete compact[key];
     if (key.startsWith('library:')) {
       const library = compact[key];
       if (library.state !== 'trash') delete library.previousState;
       if (library.entry) {
-        for (const field of ['current', 'searchScore', 'watchedAt', 'provider', 'libraryState', 'favorite']) delete library.entry[field];
+        for (const field of ['current', 'searchScore', 'watchedAt', 'provider', 'libraryState', 'favorite', 'listingRelease']) delete library.entry[field];
       }
     }
   }

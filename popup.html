@@ -34,19 +34,89 @@
     }
   }
   * { box-sizing: border-box; }
-  body { width: 560px; margin: 0; font: 13px/1.45 system-ui; background: var(--bg); color: var(--text); }
-  main { max-height: 430px; overflow-y: auto; padding: 0 10px 10px; }
-  .catalog-tools { flex:0 1 0; min-width:0; overflow:hidden; opacity:0; transition:flex-basis .26s cubic-bezier(.34, 1.25, .64, 1), opacity .16s ease; }
-  .catalog-tools { position:relative; }
-  .catalog-tools input { width:100%; height:30px; margin:0; padding:0 8px 0 30px; font-size:11px; }
-  .search-icon { position:absolute; left:9px; top:7px; width:16px; height:16px; fill:none; stroke:var(--muted); stroke-width:1.8; stroke-linecap:round; pointer-events:none; }
+  body {
+    --search-stack-bottom:12px;
+    --search-dock-height:40px;
+    --search-side-inset:14px;
+    --search-dock-radius:20px;
+    --search-stack-gap:4px;
+    --search-clearance:calc(var(--search-stack-bottom) + var(--search-dock-height) + var(--search-stack-gap));
+    display:flex; flex-direction:column; width:560px; height:500px; margin:0;
+    font:13px/1.45 system-ui; background:var(--bg); color:var(--text);
+  }
+  main { flex:1; min-height:0; overflow-y:auto; padding:0 10px var(--search-clearance); }
+  .search-stack {
+    position:fixed; z-index:3; inset:auto 0 var(--search-stack-bottom);
+    display:grid; grid-template-columns:minmax(0, 1fr); gap:var(--search-stack-gap);
+    pointer-events:none;
+  }
+  .search-dock, .search-keyboard { pointer-events:auto; }
+  .search-dock {
+    justify-self:end; margin-right:var(--search-side-inset);
+    display:flex; align-items:center; height:var(--search-dock-height);
+    border:1px solid var(--border); border-radius:var(--search-dock-radius); background:var(--dialog);
+    box-shadow:0 4px 16px rgb(0 0 0 / 18%);
+  }
+  .search-dock:has(#search:focus) { border-color:var(--accent); }
+  .catalog-tools { position:relative; width:0; overflow:hidden; opacity:0; transition:width .2s ease-out, opacity .16s ease-out; }
+  .catalog-tools:not([inert]) { width:calc(100vw - var(--search-side-inset) * 2 - var(--search-dock-height)); opacity:1; }
+  .catalog-tools input { width:100%; height:32px; margin:0; padding:0 36px 0 32px; border:0; border-radius:0; background:transparent; font-size:13px; }
+  .catalog-tools input:focus { outline:none; }
+  .search-icon { position:absolute; left:10px; top:8px; width:16px; height:16px; fill:none; stroke:var(--muted); stroke-width:1.8; stroke-linecap:round; pointer-events:none; }
+  #toggle-search { width:38px; height:38px; padding:0; border:0; border-radius:50%; color:var(--voice-text); }
+  #toggle-search svg { width:18px; height:18px; }
+  #toggle-search[aria-expanded="false"] .search-dock-close, #toggle-search[aria-expanded="true"] .search-dock-icon { display:none; }
+  #toggle-search-keyboard { position:absolute; top:3px; right:4px; width:28px; height:26px; border:0; }
+  #toggle-search-keyboard[aria-expanded="true"] { background:var(--hover); color:var(--text); }
+  .search-keyboard {
+    --keyboard-width:364px;
+    --key-columns:10;
+    --key-gap:4px;
+    --key-height:24px;
+    justify-self:center;
+    width:var(--keyboard-width); max-width:calc(100% - 16px); max-height:calc(100vh - var(--search-clearance) - 8px);
+    padding:6px; overflow:auto;
+    border:1px solid var(--muted); border-radius:12px;
+    background:var(--dialog); box-shadow:0 6px 20px rgb(0 0 0 / 24%);
+    transition:opacity .2s ease-out, translate .2s ease-out;
+  }
+  @starting-style {
+    .search-keyboard { opacity:0; translate:0 20px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .search-keyboard, .catalog-tools { transition:none; }
+  }
+  .search-keyboard[data-size="small"] { --keyboard-width:272px; --key-gap:3px; --key-height:22px; }
+  .search-keyboard[data-size="wide"] {
+    --keyboard-width:calc(100% - var(--search-side-inset) * 2);
+    --key-height:28px;
+  }
+  .search-keyboard[data-layout="ru"] { --key-columns:12; }
+  .search-key-row {
+    --key-width:calc((100% - (var(--key-columns) - 1) * var(--key-gap)) / var(--key-columns));
+    display:flex; justify-content:center; gap:var(--key-gap);
+  }
+  .search-key-row + .search-key-row, .search-key-actions { margin-top:var(--key-gap); }
+  .search-key-row button {
+    width:var(--key-width); height:var(--key-height); padding:0;
+    background:var(--bg); color:var(--text);
+    font-size:13px; font-weight:500; line-height:1;
+  }
+  .search-key-row .search-key-delete, .search-key-actions button:not([value=" "]) { background:var(--input); }
+  .search-key-row .search-key-delete { width:calc(var(--key-width) * 1.45); font-size:15px; }
+  .search-key-actions button { width:42px; font-size:11px; }
+  .search-key-actions button[value=" "] { flex:1; }
+  .search-key-actions #search-key-size { display:grid; place-items:center; width:28px; }
+  #search-key-size svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
+  .search-key-actions #search-key-enter { width:48px; font-size:16px; }
+  .search-key-row button:hover { background:var(--hover); border-color:var(--accent); }
+  .search-key-row button:active { transform:translateY(1px); }
+  .search-stack:has(.search-keyboard:not([hidden])) ~ main { padding-bottom:calc(var(--search-clearance) + 126px); }
+  .search-stack:has(.search-keyboard[data-size="wide"]:not([hidden])) ~ main { padding-bottom:calc(var(--search-clearance) + 142px); }
   .recent-searches { display:flex; align-items:center; gap:6px; padding:0 20px 8px; color:var(--muted); font-size:11px; }
   .recent-searches[hidden] { display:none; }
   .recent-searches button { padding:3px 7px; }
-  .catalog-categories { display:flex; gap:6px; flex:1 1 100%; min-width:0; overflow:hidden; opacity:1; transition:flex-basis .26s cubic-bezier(.34, 1.25, .64, 1), opacity .16s ease; }
-  .catalog-tabs.search-open .catalog-categories { flex:0 1 0; opacity:0; }
-  .catalog-tabs.search-open .catalog-tools { flex:1 1 100%; opacity:1; }
-  @media (prefers-reduced-motion: reduce) { .catalog-categories, .catalog-tools { transition:none; } }
+  .catalog-categories { display:flex; gap:6px; flex:1; min-width:0; }
   .catalog-tabs { display:flex; align-items:center; gap:6px; padding:14px 20px 8px; }
   .catalog-tabs [aria-pressed="true"] { background:var(--hover); color:var(--text); border-color:var(--accent); }
   .progress-line { display:flex; align-items:center; gap:8px; margin-top:4px; }
@@ -62,7 +132,7 @@
   .card-menu [aria-pressed="true"] svg { fill:var(--voice-bg); }
   .catalog-icon { display:inline-flex; align-items:center; justify-content:center; width:30px; height:30px; padding:0; }
   .catalog-icon svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
-  #settings-message { color:var(--muted); font-size:11px; }
+  #settings-message, #trash-message { color:var(--muted); font-size:11px; }
   .empty { padding: 28px 10px; color: var(--muted); text-align: center; }
   .entry { position: relative; padding: 2px; margin-bottom: 4px; border-radius: 10px; }
   .entry:hover { background: var(--hover); }
@@ -95,6 +165,9 @@
   .title-line { padding-right:30px; }
   .title-line .heading { flex:1; min-width:0; flex-wrap:wrap; }
   .continuation { margin-left:auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex-shrink:1; padding:2px 6px; border-radius:5px; background:var(--voice-bg); color:var(--voice-text); font-size:11px; font-weight:500; line-height:1.4; }
+  .continuation.with-new { display:inline-flex; padding:0; }
+  .continuation.with-new .new { display:flex; align-items:center; flex-shrink:0; border-radius:0; border-right:1px solid var(--border); }
+  .continuation.with-new .new + span { padding:2px 6px; overflow:hidden; text-overflow:ellipsis; }
   .watched-status { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--new-text); font-size:11px; }
   .next-season { margin-top:4px; color:var(--muted); font-size:11px; }
   .meta { display: flex; justify-content: space-between; gap: 12px; margin-top: 4px; color: var(--muted); font-size: 11px; }
@@ -157,7 +230,11 @@
   #sync-folder-menu { width:222px; }
   #sync-folder-menu button[hidden] { display:none; }
   #sync-folder-reset { color:var(--danger); }
-  #sync-folder-info { margin:3px 7px 5px; padding-bottom:6px; border-bottom:1px solid var(--border); color:var(--detail); font-size:10px; white-space:pre-line; overflow-wrap:anywhere; }
+  #sync-folder-info { margin:3px 7px 5px; padding-bottom:6px; border-bottom:1px solid var(--border); color:var(--detail); font-size:10px; }
+  .sync-folder-record { display:flex; align-items:center; gap:5px; margin:3px 0; white-space:nowrap; }
+  .sync-folder-record[hidden] { display:none; }
+  .sync-folder-record svg { color:var(--new-text); }
+  .sync-folder-record strong { color:var(--text); font-weight:600; }
   .provider-card { padding:8px; border:1px solid var(--border); border-radius:6px; background:var(--input); }
   .provider-card > summary { cursor:pointer; }
   .provider-content { padding-top:10px; }
@@ -169,7 +246,7 @@
   .provider-features li { padding:2px 6px; border-radius:5px; background:var(--voice-bg); color:var(--voice-text); font-size:10px; }
   .provider-mirrors { list-style:none; padding:0; margin:8px 0; display:grid; grid-template-columns:1fr 1fr; gap:4px 12px; color:var(--detail); font-size:11px; }
   #providers summary { color:var(--muted); font-size:11px; }
-  #settings-message:empty { display:none; }
+  #settings-message:empty, #trash-message:empty { display:none; }
   .about-info { display:flex; align-items:center; gap:6px; color:var(--muted); font-size:11px; line-height:16px; }
   .about-version, .about-project { display:flex; align-items:center; gap:5px; }
   .about-version .voice { display:inline-flex; align-items:center; line-height:16px; }
@@ -199,13 +276,30 @@
 <button data-library-view="hidden" aria-pressed="false">Скрытые</button>
 <button data-library-view="uninterested" aria-pressed="false">Неинтересно</button>
 </div>
+<button id="open-settings" class="catalog-icon" aria-label="Настройки" title="Настройки"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2 M12 19v2 M3 12h2 M19 12h2 M5.6 5.6 7 7 M17 17l1.4 1.4 M5.6 18.4 7 17 M17 7l1.4-1.4"/><circle cx="12" cy="12" r="7"/></svg></button>
+</nav>
+<div class="search-stack">
+<div class="search-dock">
 <div class="catalog-tools" id="search-box" inert>
 <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg>
 <input id="search" type="search" placeholder="Поиск по всем коллекциям" aria-label="Поиск по каталогу">
+<button id="toggle-search-keyboard" class="catalog-icon" type="button" aria-label="Экранная клавиатура" title="Экранная клавиатура" aria-expanded="false" aria-controls="search-keyboard"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01 M10 10h.01 M14 10h.01 M17 10h.01 M7 14h.01 M10 14h4 M17 14h.01"/></svg></button>
 </div>
-<button id="toggle-search" class="catalog-icon" aria-label="Поиск" title="Поиск" aria-expanded="false" aria-controls="search-box"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg></button>
-<button id="open-settings" class="catalog-icon" aria-label="Настройки" title="Настройки"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2 M12 19v2 M3 12h2 M19 12h2 M5.6 5.6 7 7 M17 17l1.4 1.4 M5.6 18.4 7 17 M17 7l1.4-1.4"/><circle cx="12" cy="12" r="7"/></svg></button>
-</nav>
+<button id="toggle-search" class="catalog-icon" type="button" aria-label="Поиск" title="Поиск" aria-expanded="false" aria-controls="search-box"><svg class="search-dock-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg><svg class="search-dock-close" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+</div>
+<div id="search-keyboard" class="search-keyboard" role="group" aria-label="Экранная клавиатура" hidden>
+<div id="search-key-characters">
+<button id="search-key-delete" class="search-key-delete" type="button" aria-label="Удалить символ" title="Удалить символ">⌫</button>
+</div>
+<div class="search-key-row search-key-actions">
+<button id="search-key-size" type="button" aria-label="Изменить размер клавиатуры" title="Изменить размер клавиатуры"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9 3h4v4m0-4-4 4M7 13H3V9m0 4 4-4"/></svg></button>
+<button id="search-key-numbers" type="button" aria-label="Цифры и символы">123</button>
+<button id="search-key-language" type="button" aria-label="Английская раскладка">EN</button>
+<button type="button" value=" ">Пробел</button>
+<button id="search-key-enter" type="button" aria-label="Enter" title="Завершить ввод">↵</button>
+</div>
+</div>
+</div>
 <div class="recent-searches" id="recent-searches" hidden></div>
 <main>
 <section id="history" aria-label="Локальная история просмотров"></section>
@@ -231,7 +325,10 @@
 </div>
 <p id="sync-folder-detail">Сохраняет историю и короткий список для iPhone в выбранную папку.</p>
 <div id="sync-folder-menu" class="card-menu" popover>
-<p id="sync-folder-info" hidden></p>
+<div id="sync-folder-info" hidden>
+<div id="sync-folder-list-record" class="sync-folder-record" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg><span>Последние серии: <strong></strong></span></div>
+<div id="sync-folder-backup-record" class="sync-folder-record" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg><span>Автокопия: <strong></strong></span></div>
+</div>
 <button id="sync-folder-choose" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 9V7h-8l-2-2H4v14h16v-2m-9-4h10m-3-3 3 3-3 3"/></svg>Настроить заново</button>
 <button id="sync-folder-reset" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 7 2-2a3.5 3.5 0 0 1 5 5l-2 2M10 17l-2 2a3.5 3.5 0 0 1-5-5l2-2m3-4L4 4m12 12 4 4"/></svg>Отключить синхронизацию</button>
 </div>
@@ -265,6 +362,7 @@
 <dialog id="trash" aria-labelledby="trash-title">
 <h2 id="trash-title">Корзина</h2>
 <div id="trash-list"></div>
+<p id="trash-message" role="status"></p>
 <div class="dialog-actions"><button id="close-trash">Закрыть</button><button id="restore-trash">Восстановить выбранные</button></div>
 </dialog>
 <dialog id="viewing-history" aria-labelledby="viewing-title">

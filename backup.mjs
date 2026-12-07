@@ -1,6 +1,18 @@
-import { normalizeTitleUrls } from './history.mjs';
+import { normalizeTitleUrls, restoreAppBackup } from './history.mjs';
+
+export async function restoreFullBackup(storage, backup, stored) {
+  const restored = normalizeTitleUrls(restoreAppBackup(backup));
+  delete restored.syncFolder;
+  await storage.set(restored);
+  const removed = Object.keys(stored).filter(key => key !== 'syncFolder' && !Object.hasOwn(restored, key));
+  if (removed.length) await storage.remove(removed);
+}
+
 export async function encodeBackup(state) {
-  const json = JSON.stringify(packBackup(state), null, 2) + '\n';
+  return compressBackup(JSON.stringify(packBackup(state), null, 2) + '\n');
+}
+
+export async function compressBackup(json) {
   return new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
 }
 
@@ -14,6 +26,7 @@ export async function decodeBackup(file) {
 
 export function compactBackupState(state) {
   const compact = normalizeTitleUrls(state);
+  delete compact.syncFolder;
   for (const key of Object.keys(compact)) {
     // Cache of the removed automatic release checker.
     if (key.startsWith('releases:')) delete compact[key];

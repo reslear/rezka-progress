@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { origins, latestTitles, pendingTitles, mergeBackup, viewDate, remainingLabel, nextAvailableSeason, canSaveToAccount, restoreAppBackup, titlePath, normalizeTitleUrls, playbackTarget, playbackClock, watchedAvailableEpisodes } from './history.mjs';
+import { continueList, createSyncFolder } from './sync-folder.mjs';
+import { folderIn } from './sync-folder-files.mjs';
+import { packBackup, restoreFullBackup, unpackBackup } from './backup.mjs';
 
 const entry = (overrides = {}) => ({
   key: 'progress:14068:110:15:39', id: 14068, translator: 110, season: 15, episode: 39,
@@ -40,15 +43,66 @@ test('finds the next season only from known available episodes', () => {
 });
 
 function app(origin = 'https://hdrezka-home.tv') {
-  const local = {}, remote = {}, requests = [];
-  let listener, changed, logged = false, success = true, cloudWrites = 0;
+  const local = {}, remote = {}, requests = [], folderWrites = [];
+  const alarms = new Map();
+  let listener, changed, startup, alarmListener, offscreen, folderIssue, folderSnapshot, folderClears = 0, logged = false, success = true, cloudWrites = 0;
   const area = (data, cloud = false) => ({
     async get(keys) { return keys === null ? structuredClone(data) : Object.fromEntries((Array.isArray(keys) ? keys : [keys]).map(key => [key, data[key]])); },
-    async set(values) { Object.assign(data, structuredClone(values)); if (cloud) cloudWrites++; },
-    async remove(keys) { for (const key of keys) delete data[key]; }
+    async set(values) {
+      Object.assign(data, structuredClone(values));
+      if (cloud) cloudWrites++;
+      else changed(Object.fromEntries(Object.entries(values).map(([key, newValue]) => [key, { newValue }])), 'local');
+    },
+    async remove(keys) {
+      for (const key of keys) delete data[key];
+      if (!cloud) changed(Object.fromEntries(keys.map(key => [key, {}])), 'local');
+    }
   });
   const chrome = {
-    runtime: { id: 'extension', getURL: path => `chrome-extension://extension/${path}`, onMessage: { addListener(fn) { listener = fn; } } },
+    runtime: {
+      id: 'extension',
+      getURL: path => `chrome-extension://extension/${path}`,
+      onMessage: { addListener(fn) { listener = fn; } },
+      onStartup: { addListener(fn) { startup = fn; } },
+      async sendMessage(request) {
+        assert.equal(offscreen, 'sync-folder-offscreen.html');
+        if (request.type === 'sync-folder:clear-selection') {
+          folderClears++;
+          folderIssue = 'missing';
+          return { ok: true };
+        }
+        if (request.type === 'sync-folder:read-backup') return folderSnapshot ?? { issue: 'no-backup' };
+        folderWrites.push(request);
+        if (folderIssue === 'missing') return { issue: 'missing' };
+        if (folderIssue) return { folder: 'Rezka Progress', issue: folderIssue };
+        let backup;
+        if (request.backup && (!request.backup.folderId || request.backup.folderId === 'test-folder')) {
+          if (folderSnapshot && folderSnapshot.writtenAt !== request.backup.writtenAt) {
+            backup = { issue: 'existing' };
+          } else {
+            const writtenAt = (folderSnapshot?.writtenAt ?? 200) + 1;
+            folderSnapshot = {
+              backup: unpackBackup(JSON.parse(request.backup.json)),
+              writtenAt,
+              folderId: 'test-folder'
+            };
+            backup = { writtenAt };
+          }
+        }
+        return { folder: 'Rezka Progress', folderId: 'test-folder', writtenAt: request.contents === undefined ? undefined : 123, backup };
+      }
+    },
+    offscreen: {
+      async hasDocument() { return !!offscreen; },
+      async createDocument({ url }) { offscreen = url; },
+      async closeDocument() { offscreen = null; }
+    },
+    alarms: {
+      onAlarm: { addListener(fn) { alarmListener = fn; } },
+      async get(name) { return alarms.get(name); },
+      async create(name, options) { alarms.set(name, { name, ...options }); },
+      async clear(name) { return alarms.delete(name); }
+    },
     storage: { local: area(local), sync: area(remote, true), onChanged: { addListener(fn) { changed = fn; } } },
     tabs: {
       async get() { return { id: 1, url: `${origin}/continue/`, incognito: false }; },
@@ -59,19 +113,251 @@ function app(origin = 'https://hdrezka-home.tv') {
       }
     }
   };
-  runInNewContext(read('background.js').replace(/^import[^\n]+\n/, ''), {
-    chrome, URL, Date, origins, latestTitles, pendingTitles, mergeBackup, canSaveToAccount, restoreAppBackup, structuredClone, titlePath, normalizeTitleUrls
+  runInNewContext(read('background.js').replace(/^import[^\n]+\n/gm, ''), {
+    chrome, URL, Date, origins, latestTitles, pendingTitles, mergeBackup, canSaveToAccount, restoreFullBackup, structuredClone, titlePath, normalizeTitleUrls, createSyncFolder
   });
   const popup = { id: 'extension', url: chrome.runtime.getURL('popup.html') };
+  const setup = { id: 'extension', url: chrome.runtime.getURL('sync-folder-setup.html') + '?mode=authorize' };
   const page = { id: 'extension', frameId: 0, url: 'https://hdrezka-home.tv/series/drama/14068-soldaty.html', tab: { id: 1 } };
   const send = (message, sender = popup) => new Promise(resolve => listener(message, sender, resolve));
   return {
-    local, remote, requests, send, page, cloudWrites: () => cloudWrites,
+    local, remote, requests, folderWrites, alarms, send, page, setup, cloudWrites: () => cloudWrites, folderClears: () => folderClears,
     logged(value) { logged = value; }, accept(value) { success = value; },
+    setFolderIssue(value) { folderIssue = value; },
+    startup() { startup(); },
+    fireAlarm(name = 'rezka:sync-folder') {
+      const scheduled = alarms.get(name);
+      if (alarms.delete(name)) alarmListener(scheduled);
+    },
     progress(value = entry(), loggedIn = false) { return send({ type: 'rezka:save-progress', entry: value, loggedIn, force: true }, page); },
     receive(changes) { changed(changes, 'sync'); }
   };
 }
+
+test('sync folder writes in the background and can recover a revoked permission', async () => {
+  const state = app();
+  const sync = (action, sender) => state.send({ type: 'rezka:sync-folder', action }, sender);
+  const flushTasks = async () => {
+    await new Promise(resolve => setImmediate(resolve));
+    await sync('inspect-backup', state.setup);
+  };
+  await state.progress();
+  await flushTasks();
+  assert.equal(state.folderWrites.length, 0);
+
+  await sync('enable');
+  assert.equal(state.folderWrites.length, 1);
+  assert.equal(state.folderWrites[0].type, 'sync-folder:write-file');
+  assert.match(state.folderWrites[0].contents, /15 сезон, 39 серия · 2:00/);
+  assert.equal(state.local.syncFolder.lastWrittenAt, 123);
+
+  await state.send({ type: 'rezka:save-progress', entry: entry({ time: 750 }) }, state.page);
+  await flushTasks();
+  assert.equal(state.folderWrites.length, 1);
+  state.fireAlarm();
+  await flushTasks();
+  assert.match(state.folderWrites[1].contents, /12:30/);
+
+  state.setFolderIssue('permission');
+  state.startup();
+  await flushTasks();
+  assert.equal(state.local.syncFolder.issue, 'permission');
+  assert.equal(state.local.syncFolder.lastWrittenAt, 123);
+  assert.equal(state.local[entry().key].time, 750);
+  await state.progress(entry({ time: 780 }));
+  await flushTasks();
+  assert.equal(state.folderWrites.length, 3);
+
+  state.setFolderIssue(null);
+  await sync('enable', state.setup);
+  assert.equal(state.local.syncFolder.issue, null);
+  assert.match(state.folderWrites[3].contents, /13:00/);
+  await sync('disable');
+  await state.progress();
+  state.startup();
+  await flushTasks();
+  assert.equal(state.folderWrites.length, 4);
+  assert.equal(state.local.syncFolder.enabled, false);
+});
+
+test('list and full backup use separate deadlines, and startup only writes changed snapshots', async () => {
+  const state = app();
+  const flushTasks = async () => {
+    await new Promise(resolve => setImmediate(resolve));
+    await state.send({ type: 'rezka:sync-folder', action: 'inspect-backup' }, state.setup);
+  };
+  const backupAlarm = 'rezka:sync-folder-backup';
+  await state.send({ type: 'rezka:sync-folder', action: 'connect' }, state.setup);
+  assert.ok(state.folderWrites[0].backup);
+
+  await state.send({ type: 'rezka:save-progress', entry: entry({ time: 750 }) }, state.page);
+  await flushTasks();
+  assert.equal(state.alarms.get('rezka:sync-folder').delayInMinutes, 0.5);
+  assert.equal(state.alarms.get(backupAlarm).delayInMinutes, 5);
+  state.fireAlarm();
+  await flushTasks();
+  assert.match(state.folderWrites[1].contents, /12:30/);
+  assert.equal(state.folderWrites[1].backup, undefined);
+  await state.progress(entry({ time: 780 }));
+  await flushTasks();
+  assert.equal(state.folderWrites[2].backup, undefined);
+
+  state.local.syncFolder.backupSavedAt -= 300_000;
+  state.fireAlarm(backupAlarm);
+  await flushTasks();
+  assert.equal(state.folderWrites[3].contents, undefined);
+  assert.equal(unpackBackup(JSON.parse(state.folderWrites[3].backup.json)).state[entry().key].time, 780);
+  state.startup();
+  await flushTasks();
+  assert.equal(state.folderWrites.length, 4);
+  delete state.local.syncFolder.backupFingerprint;
+  state.startup();
+  await flushTasks();
+  assert.equal(state.folderWrites.length, 4);
+  assert.ok(state.local.syncFolder.backupFingerprint);
+
+  await state.progress(entry({ time: 2880, completed: true }));
+  await flushTasks();
+  assert.ok(state.folderWrites[4].backup);
+  assert.ok(state.folderWrites[4].contents);
+  await state.progress(entry({ time: 300 }));
+  await flushTasks();
+  state.startup();
+  await flushTasks();
+  assert.equal(unpackBackup(JSON.parse(state.folderWrites[6].backup.json)).state[entry().key].time, 300);
+  state.startup();
+  await flushTasks();
+  assert.equal(state.folderWrites.length, 7);
+});
+
+test('existing sync settings prompt for a Chrome folder when the old path cannot be reused', async () => {
+  const state = app();
+  state.local.syncFolder = { enabled: true, folder: '/old/path', lastWrittenAt: 123 };
+  state.setFolderIssue('missing');
+  await state.send({ type: 'rezka:sync-folder', action: 'retry' });
+  assert.equal(state.local.syncFolder.issue, 'missing');
+  assert.equal(state.local.syncFolder.folder, null);
+  assert.equal(state.local.syncFolder.lastWrittenAt, null);
+});
+
+test('pause retains the folder and reset forgets it while preserving viewing progress', async () => {
+  const state = app();
+  const sync = action => state.send({ type: 'rezka:sync-folder', action });
+  const flushTasks = () => new Promise(resolve => setImmediate(resolve));
+  await state.progress();
+  await sync('enable');
+
+  await state.send({ type: 'rezka:save-progress', entry: entry({ time: 750 }) }, state.page);
+  await flushTasks();
+  await sync('disable');
+  state.fireAlarm();
+  state.startup();
+  await flushTasks();
+  assert.equal(state.local.syncFolder.folder, 'Rezka Progress');
+  assert.equal(state.folderClears(), 0);
+  assert.equal(state.folderWrites.length, 1);
+  await sync('enable');
+  assert.match(state.folderWrites[1].contents, /12:30/);
+
+  await state.send({ type: 'rezka:save-progress', entry: entry({ time: 780 }) }, state.page);
+  await flushTasks();
+  assert.equal((await sync('reset')).state.enabled, false);
+  state.fireAlarm();
+  state.startup();
+  await flushTasks();
+  assert.equal(state.local.syncFolder, undefined);
+  assert.equal(state.folderClears(), 1);
+  assert.equal(state.folderWrites.length, 2);
+  assert.equal(state.local[entry().key].time, 780);
+  assert.equal((await sync('enable')).state.issue, 'missing');
+});
+
+test('sync writes both files by default and protects an existing backup until restore', async () => {
+  const state = app();
+  const sync = (action, sender) => state.send({ type: 'rezka:sync-folder', action }, sender);
+  const original = entry({ time: 750 });
+  const inspect = () => sync('inspect-backup', state.setup);
+  state.local.theme = 'dark';
+  state.local['library:14068'] = { favorite: true };
+  await state.progress(original);
+  const saved = await sync('connect', state.setup);
+  assert.equal((await inspect()).state, null);
+  assert.match(state.folderWrites[0].contents, /12:30/);
+  assert.equal(saved.state.backupWrittenAt, 201);
+
+  await sync('reset');
+  delete state.local[original.key];
+  delete state.local['library:14068'];
+  state.local.theme = 'light';
+  state.setFolderIssue(null);
+  const blocked = await sync('connect', state.setup);
+  assert.equal(blocked.state.backupIssue, 'existing');
+
+  const { state: offer } = await inspect();
+  assert.deepEqual(offer, { folderId: 'test-folder', writtenAt: 201 });
+  assert.equal(state.local[original.key], undefined);
+  const restore = offer => state.send({ type: 'rezka:restore-folder-backup', offer }, state.setup);
+  assert.equal((await restore({ ...offer, writtenAt: 200 })).ok, false);
+  assert.equal(state.local[original.key], undefined);
+  const restored = await restore(offer);
+  assert.equal(restored.restored, true);
+  assert.equal(state.local[original.key].time, 750);
+  assert.equal(state.local['library:14068'].favorite, true);
+  assert.equal(state.local.theme, 'dark');
+  assert.equal(restored.state.enabled, true);
+  assert.equal(restored.state.backupIssue, null);
+  assert.equal(restored.state.backupWrittenAt, 202);
+  assert.equal((await inspect()).state, null);
+});
+
+test('selecting a parent creates or reuses Rezka Progress without nesting a selected Rezka folder', async () => {
+  const nested = { name: 'Внутри' };
+  const child = {
+    name: 'Rezka Progress',
+    async resolve(handle) { return handle === child ? [] : handle === nested ? [nested.name] : null; }
+  };
+  const parent = {
+    name: 'iCloud Drive',
+    async getDirectoryHandle(name, options) {
+      assert.equal(name, child.name);
+      assert.deepEqual(options, { create: true });
+      return child;
+    }
+  };
+  const current = await folderIn(parent);
+  assert.deepEqual(current, { handle: child, label: 'iCloud Drive / Rezka Progress' });
+  assert.deepEqual(await folderIn(parent, current), current);
+  assert.equal(await folderIn(child, current), current);
+  assert.equal(await folderIn(nested, current), current);
+  assert.deepEqual(await folderIn(child), { handle: child, label: 'Rezka Progress' });
+  const other = { name: 'Rezka Progress' };
+  assert.deepEqual(await folderIn(other, current), { handle: other, label: other.name });
+});
+
+test('the mobile list uses title links and omits imports, hidden titles and URL query values', () => {
+  const progress = entry({ translatorName: 'Озвучка', completed: true, availableEpisodes: ['16:1'], url: entry().url.replace('#', '?token=private#') });
+  const hidden = entry({ key: 'progress:42:110:1:1', id: 42, title: 'Скрытый', url: '/series/drama/42-hidden.html' });
+  const list = continueList({
+    [progress.key]: progress,
+    [hidden.key]: hidden,
+    'library:42': { state: 'hidden' },
+    'provider:hdrezka': { mirror: 'https://rezka.si' },
+    accountHistory: { entries: [{ id: 99, title: 'Импорт', url: '/series/drama/99-import.html' }] }
+  });
+  assert.equal(list.count, 1);
+  assert.equal(list.contents, 'Солдаты · 15 сезон, 39 серия · Озвучка · 2:00 → 16 сезон, 1 серия | https://rezka.si/series/drama/14068-soldaty-2004-latest.html#t:110-s:16-e:1\n');
+});
+
+test('backup transfer does not include or replace the local sync folder setting', async () => {
+  const { compactBackupState } = await import('./backup.mjs');
+  const state = app();
+  const settings = { enabled: false, folder: '/iCloud/Rezka Progress' };
+  state.local.syncFolder = settings;
+  assert.equal(compactBackupState(state.local).syncFolder, undefined);
+  const backup = { format: 'rezka-progress', version: 2, state: { theme: 'auto', syncFolder: { enabled: true } } };
+  assert.equal((await state.send({ type: 'rezka:import', backup })).restored, true);
+  assert.deepEqual(state.local.syncFolder, settings);
+});
 
 test('guest viewing in an ordinary tab stores locally; login alone sends nothing', async () => {
   const state = app();

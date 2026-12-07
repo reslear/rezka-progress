@@ -15,6 +15,8 @@ if tag != "v" + version:
 files = [
     "manifest.json", "account.js", "background.js", "backup.mjs", "content.js",
     "history.mjs", "homepage.js", "parser.js", "popup.html", "popup.js", "theme.js",
+    "sync-folder.mjs", "sync-folder-files.mjs", "sync-folder-offscreen.html",
+    "sync-folder-offscreen.js", "sync-folder-setup.html", "sync-folder-setup.js",
 ]
 out = root / "dist"
 out.mkdir(exist_ok=True)
@@ -35,7 +37,8 @@ with zipfile.ZipFile(archive) as zipped:
     for name in files:
         if name.endswith((".js", ".mjs")):
             references += re.findall(r"from ['\"]\./([^'\"]+)['\"]", zipped.read(name).decode())
-    references += re.findall(r'<script[^>]+src="([^"]+)"', zipped.read("popup.html").decode())
+        if name.endswith(".html"):
+            references += re.findall(r'<script[^>]+src="([^"]+)"', zipped.read(name).decode())
     missing = set(references) - set(zipped.namelist())
     if missing:
         raise SystemExit(f"Missing runtime files: {sorted(missing)}")

@@ -1,12 +1,14 @@
 {
   "manifest_version": 3,
   "name": "Rezka Progress",
-  "version": "0.19.32",
+  "version": "0.19.67",
   "description": "История и прогресс просмотра.",
   "minimum_chrome_version": "120",
   "incognito": "spanning",
   "permissions": [
-    "storage"
+    "storage",
+    "alarms",
+    "offscreen"
   ],
   "host_permissions": [
     "https://hdrezka-home.tv/*",

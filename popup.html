@@ -141,6 +141,23 @@
   .setting-action.danger { background:var(--input); border-color:var(--border); }
   .setting-action.danger, .setting-action.danger .action-title { color:var(--danger); }
   .theme-row { display:flex; justify-content:space-between; align-items:center; font-size:12px; }
+  .sync-folder-header, .sync-folder-label, .sync-folder-controls { display:flex; align-items:center; gap:6px; }
+  .sync-folder-header { justify-content:space-between; }
+  .sync-folder-label { flex-wrap:wrap; gap:4px 8px; }
+  .sync-folder-controls { flex-shrink:0; }
+  .sync-folder-header h3 { margin:0; }
+  .sync-folder-status { display:inline-flex; align-items:center; gap:5px; color:var(--detail); font-size:10px; font-weight:600; white-space:nowrap; }
+  .sync-folder-status::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
+  #sync-folder-card[data-state="active"] .sync-folder-status { color:var(--new-text); }
+  #sync-folder-card[data-state="error"] .sync-folder-status { color:var(--danger); }
+  #sync-folder-card[data-state="off"] .sync-folder-status,
+  #sync-folder-card[data-state="pending"] .sync-folder-status { color:var(--warning); }
+  #sync-folder-detail { margin:4px 0 0; color:var(--detail); font-size:11px; overflow-wrap:anywhere; }
+  #sync-folder-more { min-width:28px; padding:2px 6px; font-size:16px; }
+  #sync-folder-menu { width:222px; }
+  #sync-folder-menu button[hidden] { display:none; }
+  #sync-folder-reset { color:var(--danger); }
+  #sync-folder-info { margin:3px 7px 5px; padding-bottom:6px; border-bottom:1px solid var(--border); color:var(--detail); font-size:10px; white-space:pre-line; overflow-wrap:anywhere; }
   .provider-card { padding:8px; border:1px solid var(--border); border-radius:6px; background:var(--input); }
   .provider-card > summary { cursor:pointer; }
   .provider-content { padding-top:10px; }
@@ -201,11 +218,27 @@
 <section class="settings-section" aria-labelledby="appearance-title">
 <div class="theme-row"><h3 id="appearance-title">Тема</h3><button id="theme" type="button" title="Тема: автоматически" aria-label="Тема: автоматически">◐ Автоматически</button></div>
 </section>
+<section id="sync-folder-card" class="settings-section" data-state="off" aria-labelledby="sync-folder-title">
+<div class="sync-folder-header">
+<div class="sync-folder-label">
+<h3 id="sync-folder-title"><svg class="settings-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V5h7l2 3h9v11Z M12 11v5m-2-2 2 2 2-2"/></svg>Синхронизация</h3>
+<span id="sync-folder-status" class="sync-folder-status" role="status">Выключена</span>
+</div>
+<div class="sync-folder-controls">
+<button id="sync-folder-primary" type="button" class="primary">Включить</button>
+<button id="sync-folder-more" type="button" popovertarget="sync-folder-menu" aria-label="Действия синхронизации" hidden>⋯</button>
+</div>
+</div>
+<p id="sync-folder-detail">Сохраняет историю и короткий список для iPhone в выбранную папку.</p>
+<div id="sync-folder-menu" class="card-menu" popover>
+<p id="sync-folder-info" hidden></p>
+<button id="sync-folder-choose" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 9V7h-8l-2-2H4v14h16v-2m-9-4h10m-3-3 3 3-3 3"/></svg>Настроить заново</button>
+<button id="sync-folder-reset" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 7 2-2a3.5 3.5 0 0 1 5 5l-2 2M10 17l-2 2a3.5 3.5 0 0 1-5-5l2-2m3-4L4 4m12 12 4 4"/></svg>Отключить синхронизацию</button>
+</div>
+</section>
 <section class="settings-section" aria-labelledby="backup-title">
-<h3 id="backup-title"><svg class="settings-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v14H4Z M3 3h18v4H3Z M9 11h6"/></svg>Резервная копия</h3>
-
-<div class="settings-grid"><button id="export" class="setting-action"><svg class="settings-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5 M4 16v5h16v-5"/></svg><span><span class="action-title">Экспорт</span></span></button><button id="import" class="setting-action"><svg class="settings-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5 M4 16v5h16v-5"/></svg><span><span class="action-title">Восстановить</span><span class="action-note">Заменит текущие данные</span></span></button></div>
-
+<h3 id="backup-title"><svg class="settings-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v14H4Z M3 3h18v4H3Z M9 11h6"/></svg>Ручная копия</h3>
+<div class="settings-grid"><button id="export" class="setting-action"><svg class="settings-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5 M4 16v5h16v-5"/></svg><span><span class="action-title">Скачать копию</span></span></button><button id="import" class="setting-action"><svg class="settings-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5 M4 16v5h16v-5"/></svg><span><span class="action-title">Восстановить из файла</span><span class="action-note">Заменит текущие данные</span></span></button></div>
 </section>
 
 <section class="settings-section" aria-label="Корзина">

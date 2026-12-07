@@ -1,5 +1,6 @@
 import { encodeBackup, decodeBackup } from './backup.mjs';
 import { latestTitles, viewDate, cleanTitle, catalogTitles, remainingLabel, nextAvailableSeason, catalogViewEntries, canSaveToAccount, providers, providerFor, titleUrl, playbackTarget, playbackClock, watchedAvailableEpisodes } from './history.mjs';
+import { folderBackupIssues, syncFolderIssues, syncFolderKey, syncFolderState } from './sync-folder.mjs';
 const message = document.querySelector('#message');
 new MutationObserver(() => { document.querySelector('#settings-message').textContent = message.textContent; }).observe(message, { childList: true, characterData: true, subtree: true });
 let activeTab;
@@ -459,7 +460,88 @@ fetch(chrome.runtime.getURL('build-info.json')).then(response => response.json()
   if (date) document.querySelector('#extension-date').textContent = `· ${shortDate(new Date(date))}`;
   versionLabel.title = local ? 'Время обновления локальных файлов' : 'Дата коммита релиза';
 }).catch(() => {});
-document.querySelector('#open-settings').onclick = () => settings.showModal();
+const syncCard = document.querySelector('#sync-folder-card');
+const syncStatus = document.querySelector('#sync-folder-status');
+const syncDetail = document.querySelector('#sync-folder-detail');
+const syncPrimary = document.querySelector('#sync-folder-primary');
+const syncMore = document.querySelector('#sync-folder-more');
+const syncMenu = document.querySelector('#sync-folder-menu');
+const syncInfo = document.querySelector('#sync-folder-info');
+const syncChoose = document.querySelector('#sync-folder-choose');
+const syncReset = document.querySelector('#sync-folder-reset');
+let syncState = {};
+let syncBusy = false;
+
+function renderSyncFolder() {
+  const { enabled, folder, lastWrittenAt, backupWrittenAt, backupIssue } = syncState;
+  const issue = syncState.issue ?? (enabled && !folder ? 'missing' : null);
+  const ready = lastWrittenAt && backupWrittenAt;
+  const state = syncBusy ? 'pending' : issue || backupIssue ? 'error' : !enabled ? 'off' : ready ? 'active' : 'pending';
+  syncCard.dataset.state = state;
+  syncStatus.textContent = syncBusy ? 'Обновление…' : issue ? syncFolderIssues[issue][0]
+    : backupIssue ? 'Проверь копию' : !enabled ? folder ? 'На паузе' : 'Выключена' : ready ? 'Включена' : 'Ожидает записи';
+  const date = lastWrittenAt ? shortDate(new Date(lastWrittenAt)) : '';
+  syncDetail.textContent = issue ? syncFolderIssues[issue][1] : backupIssue ? folderBackupIssues[backupIssue] : !enabled && !folder
+    ? 'Сохраняет историю и короткий список для iPhone в выбранную папку.' : '';
+  syncDetail.hidden = !syncDetail.textContent;
+  const choose = !folder || issue === 'missing';
+  const recovery = !issue && backupIssue === 'existing';
+  const action = choose ? 'choose' : issue === 'permission' || recovery ? 'authorize' : enabled ? 'retry' : 'enable';
+  syncPrimary.textContent = recovery ? 'Восстановить'
+    : { choose: 'Включить', authorize: 'Разрешить доступ', retry: 'Повторить', enable: 'Возобновить' }[action];
+  syncPrimary.onclick = () => { void changeSyncFolder(action); };
+  syncPrimary.hidden = enabled && !!folder && !issue && !backupIssue;
+  syncInfo.textContent = [folder, date && `Последняя запись ${date}`].filter(Boolean).join('\n');
+  syncInfo.hidden = !syncInfo.textContent;
+  syncChoose.hidden = choose;
+  syncReset.hidden = !folder && !enabled && issue !== 'reset';
+  syncMore.hidden = syncReset.hidden;
+  syncPrimary.disabled = syncMore.disabled = syncBusy;
+}
+
+async function changeSyncFolder(action) {
+  syncMenu.hidePopover();
+  syncBusy = true;
+  renderSyncFolder();
+  try {
+    if (action === 'choose' || action === 'authorize') {
+      await chrome.tabs.create({ url: chrome.runtime.getURL(`sync-folder-setup.html?mode=${action}`) });
+      return;
+    }
+    const result = await chrome.runtime.sendMessage({ type: 'rezka:sync-folder', action });
+    if (!result.ok) throw Error(result.error);
+    syncState = result.state;
+    if (action === 'reset' && !syncState.issue) {
+      await chrome.tabs.create({ url: chrome.runtime.getURL('sync-folder-setup.html?mode=reset') });
+    }
+  } catch {
+    syncState = { ...syncState, issue: 'background' };
+  } finally {
+    syncBusy = false;
+    renderSyncFolder();
+  }
+}
+
+syncMenu.addEventListener('beforetoggle', event => {
+  if (event.newState !== 'open') return;
+  const { bottom, right } = syncMore.getBoundingClientRect();
+  syncMenu.style.right = `${Math.max(8, innerWidth - right)}px`;
+  syncMenu.style.top = `${Math.max(8, Math.min(bottom + 4, innerHeight - 190))}px`;
+});
+settings.addEventListener('close', () => syncMenu.hidePopover());
+syncChoose.onclick = () => { void changeSyncFolder('choose'); };
+syncReset.onclick = () => { void changeSyncFolder('reset'); };
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !changes[syncFolderKey]) return;
+  syncState = syncFolderState(changes[syncFolderKey].newValue);
+  renderSyncFolder();
+});
+renderSyncFolder();
+document.querySelector('#open-settings').onclick = async () => {
+  syncState = syncFolderState((await chrome.storage.local.get(syncFolderKey))[syncFolderKey]);
+  renderSyncFolder();
+  settings.showModal();
+};
 document.querySelector('#close-settings').onclick = () => settings.close();
 const searchToggle = document.querySelector('#toggle-search');
 const searchBox = document.querySelector('.catalog-tools');

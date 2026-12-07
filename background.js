@@ -1,6 +1,9 @@
-import { origins, pendingTitles, mergeBackup, canSaveToAccount, restoreAppBackup, titlePath, normalizeTitleUrls } from './history.mjs';
+import { origins, pendingTitles, mergeBackup, canSaveToAccount, titlePath, normalizeTitleUrls } from './history.mjs';
+import { createSyncFolder } from './sync-folder.mjs';
+import { restoreFullBackup } from './backup.mjs';
 
 let progressQueue = Promise.resolve();
+const syncFolder = createSyncFolder(chrome);
 
 async function profileFor(tabId) {
   const tab = await chrome.tabs.get(tabId);
@@ -15,6 +18,12 @@ async function profileFor(tabId) {
 async function handle(message, sender) {
   const page = sender.tab && sender.frameId === 0 && origins.has(new URL(sender.url).origin);
   const popup = sender.url === chrome.runtime.getURL('popup.html');
+  if (message.type === 'rezka:restore-folder-backup') {
+    const setup = sender.url?.split('?')[0] === chrome.runtime.getURL('sync-folder-setup.html');
+    if (!setup || !message.offer) throw Error('Восстановление доступно при подключении папки.');
+    const state = await syncFolder('restore-backup', message.offer);
+    return { ok: true, restored: true, state };
+  }
   if (!page && !popup) throw Error('Команда доступна только в расширении или на поддерживаемом сайте.');
   const tabId = sender.tab?.id ?? message.tabId;
   if (message.type === 'rezka:mirror-seen') {
@@ -71,6 +80,8 @@ async function handle(message, sender) {
       updates[historyKey] = sessions;
     }
     await chrome.storage.local.set(updates);
+    if (entry.completed) void syncFolder('episode-ended');
+    else if (message.force) void syncFolder();
     return { ok: true, sync: record.sync };
   }
   if (message.type === 'rezka:delete-viewing') {
@@ -169,10 +180,7 @@ async function handle(message, sender) {
   if (message.type === 'rezka:import') {
     if (!popup) throw Error('Импорт доступен только в настройках расширения.');
     if (message.backup?.version === 2) {
-      const restored = normalizeTitleUrls(restoreAppBackup(message.backup));
-      await chrome.storage.local.set(restored);
-      const removed = Object.keys(stored).filter(key => !Object.hasOwn(restored, key));
-      if (removed.length) await chrome.storage.local.remove(removed);
+      await restoreFullBackup(chrome.storage.local, message.backup, stored);
       return { ok: true, restored: true };
     }
     const updates = normalizeTitleUrls(mergeBackup(message.backup, stored));
@@ -184,6 +192,17 @@ async function handle(message, sender) {
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id || !message.type?.startsWith('rezka:')) return;
+  if (message.type === 'rezka:sync-folder') {
+    const fromPopup = sender.url === chrome.runtime.getURL('popup.html');
+    const fromSetup = sender.url?.split('?')[0] === chrome.runtime.getURL('sync-folder-setup.html');
+    if (!(fromPopup && ['enable', 'disable', 'retry', 'reset'].includes(message.action)
+      || fromSetup && ['enable', 'connect', 'inspect-backup'].includes(message.action))) return;
+    syncFolder(message.action, fromSetup ? message.folderId : undefined).then(
+      state => respond({ ok: true, state }),
+      error => respond({ ok: false, error: error.message })
+    );
+    return true;
+  }
   const task = progressQueue.then(() => handle(message, sender));
   progressQueue = task.catch(() => {});
   task.then(respond, error => respond({ ok: false, error: error.message }));
